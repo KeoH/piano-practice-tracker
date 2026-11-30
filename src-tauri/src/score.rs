@@ -14,7 +14,7 @@
 use std::path::Path;
 
 use crate::midi_slicer::{write_smf_with_end, TimedMidiEvent};
-use crate::models::{ScoreDto, ScoreNoteDto, ScoreSlurDto, ScoreSummaryDto};
+use crate::models::{ScoreDto, ScoreNoteDto, ScoreSummaryDto};
 
 pub const TICKS_PER_QUARTER: u32 = 480;
 pub const TICKS_PER_WHOLE: u32 = TICKS_PER_QUARTER * 4;
@@ -430,6 +430,7 @@ pub fn write_midi(score: &ScoreDto, path: &Path) -> Result<u64, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::ScoreSlurDto;
     use crate::midi_slicer::read_timed_events;
 
     const Q: u32 = 480;
