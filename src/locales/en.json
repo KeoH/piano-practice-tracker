@@ -1296,6 +1296,11 @@
     "listMeta": "{bpm} BPM · {bars} · {notes}",
     "deleted": "Score deleted",
     "eyebrow": "Score",
+    "edit": "Edit",
+    "editDone": "Done editing",
+    "editHint": "Turn on edit mode to change the score",
+    "editDoneHint": "Go back to read mode, so nothing changes by accident",
+    "readHint": "Read mode: the score cannot be changed. Press Edit to change it. Space plays it.",
     "staffLabel": "Score: {title}",
     "noteLabel": "{note}, {value}, {staff}, bar {bar}",
     "values": {

@@ -155,7 +155,7 @@ interface NoteDrag {
           }
           @if (v.repeat; as rp) {
             <!-- Repeat sign at the end of a bar: back to the start. Two dots in the middle spaces of each staff, then a thin and a thick line -->
-            @let rsel = !readonly() && store.repeatSelected();
+            @let rsel = canEdit() && store.repeatSelected();
             @if (!rp.final) {
               <line [attr.x1]="rp.x - 6" [attr.x2]="rp.x - 6" [attr.y1]="sys.staves.treble.top" [attr.y2]="sys.staves.bass.bottom" [class]="rsel ? 'stroke-accent' : 'stroke-muted'" stroke-width="1.2" />
               <line [attr.x1]="rp.x" [attr.x2]="rp.x" [attr.y1]="sys.staves.treble.top" [attr.y2]="sys.staves.bass.bottom" [class]="rsel ? 'stroke-accent' : 'stroke-muted'" stroke-width="3.2" />
@@ -165,7 +165,7 @@ interface NoteDrag {
               <circle [attr.cx]="rp.x - 13" [attr.cy]="box.top + 15" r="2.2" [class]="rsel ? 'fill-accent' : 'fill-fg'" />
               <circle [attr.cx]="rp.x - 13" [attr.cy]="box.top + 25" r="2.2" [class]="rsel ? 'fill-accent' : 'fill-fg'" />
             }
-            @if (!readonly()) {
+            @if (canEdit()) {
               <!-- A bigger target to select the sign or drag it to another bar line -->
               <rect
                 role="button"
@@ -225,20 +225,20 @@ interface NoteDrag {
 
         <!-- Notes -->
         @for (n of notes(); track n.id) {
-          @let sel = !readonly() && store.selectedNoteId() === n.id;
+          @let sel = canEdit() && store.selectedNoteId() === n.id;
           @let now = playingIds().has(n.id);
           <g
-            [attr.role]="readonly() ? 'img' : 'button'"
-            [attr.tabindex]="readonly() ? null : 0"
+            [attr.role]="canEdit() ? 'button' : 'img'"
+            [attr.tabindex]="canEdit() ? 0 : null"
             class="outline-none"
-            [class]="(readonly() ? '' : 'cursor-grab touch-none ') + (sel ? 'text-accent' : readonly() ? stateColor(n.id) : now ? 'text-ok' : 'text-fg')"
+            [class]="(canEdit() ? 'cursor-grab touch-none ' : '') + (sel ? 'text-accent' : readonly() ? stateColor(n.id) : now ? 'text-ok' : 'text-fg')"
             [class.opacity-30]="draggingId() === n.id"
             [attr.aria-label]="n.label"
-            [attr.aria-pressed]="readonly() ? null : sel"
+            [attr.aria-pressed]="canEdit() ? sel : null"
             (pointerdown)="noteDown($event, n)"
             (mousedown)="keepSelection($event)"
             (click)="$event.stopPropagation()"
-            (focus)="readonly() || store.selectNote(n.id)"
+            (focus)="canEdit() && store.selectNote(n.id)"
           >
             <!-- A bigger invisible target, easier to grab -->
             <rect [attr.x]="n.x - 11" [attr.y]="n.y - 9" width="22" height="18" fill="transparent" />
@@ -372,6 +372,11 @@ export class ScoreStaffComponent {
   readonly zoom = input<number | null>(null);
 
   protected readonly readonly = computed(() => this.score() !== null);
+  /**
+   * The pointer and the keyboard can change the score: it is the editor's and it is in edit mode. In the
+   * editor's read mode the playhead, the notes that light up and the ruler still work.
+   */
+  protected readonly canEdit = computed(() => !this.readonly() && this.store.editMode());
   protected readonly doc = computed(() => this.score() ?? this.store.doc());
 
   protected readonly layout = computed(() => {
@@ -464,7 +469,7 @@ export class ScoreStaffComponent {
   protected readonly repeatGhost = computed(() => {
     const d = this.doc();
     const p = this.pointerAt();
-    if (!d || !p || this.readonly() || !(this.store.repeatDrag() || this.store.repeatTool())) return null;
+    if (!d || !p || !this.canEdit() || !(this.store.repeatDrag() || this.store.repeatTool())) return null;
     const l = this.layout();
     const hit = barLineAt(l, d, p.x, p.y);
     if (!hit) return null;
@@ -481,7 +486,7 @@ export class ScoreStaffComponent {
 
   protected readonly ghost = computed<Ghost | null>(() => {
     const d = this.doc();
-    if (!d || this.readonly() || this.store.repeatDrag() || this.store.repeatTool()) return null;
+    if (!d || !this.canEdit() || this.store.repeatDrag() || this.store.repeatTool()) return null;
     const l = this.layout();
     const palette = this.store.paletteDrag();
     // Moving a note shows the target; otherwise the tool follows the pointer.
@@ -605,7 +610,7 @@ export class ScoreStaffComponent {
 
 
   protected onMove(ev: PointerEvent): void {
-    if (this.readonly()) return;
+    if (!this.canEdit()) return;
     const p = this.point(ev);
     const l = this.layout();
     const d = this.doc();
@@ -629,7 +634,7 @@ export class ScoreStaffComponent {
   }
 
   protected onUp(ev: PointerEvent): void {
-    if (this.readonly()) return;
+    if (!this.canEdit()) return;
     const d = this.doc();
     const palette = this.store.paletteDrag();
     if (palette) {
@@ -675,7 +680,7 @@ export class ScoreStaffComponent {
 
   /** Pressing the repeat sign selects it and starts dragging it to another bar line. */
   protected repeatDown(ev: PointerEvent): void {
-    if (this.readonly() || ev.button !== 0) return;
+    if (!this.canEdit() || ev.button !== 0) return;
     ev.stopPropagation();
     this.store.selectRepeat();
     this.store.repeatDrag.set(true);
@@ -689,7 +694,7 @@ export class ScoreStaffComponent {
   }
 
   protected noteDown(ev: PointerEvent, n: LabeledNote): void {
-    if (this.readonly() || ev.button !== 0) return;
+    if (!this.canEdit() || ev.button !== 0) return;
     ev.stopPropagation();
     // Shift+click slurs the selected note to this one (if they are in the same hand). The mousedown above keeps
     // the note from taking focus, which would select it (see `(focus)`) and move the start of the next slur.
@@ -724,7 +729,7 @@ export class ScoreStaffComponent {
    * touch screen a swipe scrolls the score instead of dropping notes.
    */
   protected background(ev: MouseEvent): void {
-    if (this.readonly() || ev.button !== 0 || this.suppressClick) return;
+    if (!this.canEdit() || ev.button !== 0 || this.suppressClick) return;
     const p = this.point(ev);
     const d = this.doc();
     if (!p || !d) return;

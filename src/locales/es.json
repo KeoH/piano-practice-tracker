@@ -1296,6 +1296,11 @@
     "listMeta": "{bpm} BPM · {bars} · {notes}",
     "deleted": "Partitura eliminada",
     "eyebrow": "Partitura",
+    "edit": "Editar",
+    "editDone": "Terminar edición",
+    "editHint": "Activa el modo edición para cambiar la partitura",
+    "editDoneHint": "Vuelve al modo lectura, para que nada cambie sin querer",
+    "readHint": "Modo lectura: la partitura no se puede modificar. Pulsa «Editar» para cambiarla. Espacio la reproduce.",
     "staffLabel": "Partitura: {title}",
     "noteLabel": "{note}, {value}, {staff}, compás {bar}",
     "values": {

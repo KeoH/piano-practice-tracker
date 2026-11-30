@@ -18,7 +18,7 @@ describe('ScoreEditorComponent', () => {
   let el: HTMLElement;
   const button = (label: string) => [...el.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.getAttribute('aria-label') === label)!;
 
-  async function open(doc: ScoreDto | null = score()) {
+  async function open(doc: ScoreDto | null = score(), edit = true) {
     mock.set('getScores', () => Promise.resolve(doc ? [{ id: doc.id, title: doc.title, bpm: doc.bpm, beats: 4, beat_unit: 4, bars: doc.bars, note_count: 0, duration_ms: 0, fragment_id: null, piece_id: null, updated_at: '' }] : []));
     mock.set('getScore', () => Promise.resolve(doc!));
     fixture = TestBed.createComponent(ScoreEditorComponent);
@@ -26,6 +26,7 @@ describe('ScoreEditorComponent', () => {
     fixture.detectChanges();
     await fixture.whenStable();
     await flush(20);
+    if (edit && doc) store.setEditMode(true);
     fixture.detectChanges();
   }
 
@@ -42,6 +43,45 @@ describe('ScoreEditorComponent', () => {
     expect(el.textContent).toContain('4 bars');
     expect(el.textContent).toContain('1 note');
     expect(el.querySelector('app-score-staff svg')).not.toBeNull();
+  });
+
+  describe('read mode', () => {
+    const withNote = () => score({ treble: [{ id: 'a', tick: 0, duration_ticks: 480, key: 72, accidental: null, tie: false }] });
+    const byText = (text: string) => [...el.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent!.trim() === text)!;
+    const editing = ['Half note', 'Dotted note (.)', 'Sharp (#)', 'Flat (b)', 'Repeat sign', 'Tie to the next note (T)', 'Slur to the next note (L)', 'Add a bar', 'Remove a bar', 'Undo', 'Redo'];
+
+    it('is how a score opens: nothing that edits it can be used', async () => {
+      await open(withNote(), false);
+      for (const label of editing) expect(button(label).disabled, label).toBe(true);
+      for (const id of ['#score-bpm', '#score-meter', '#score-pickup']) expect((el.querySelector(id) as HTMLInputElement).disabled, id).toBe(true);
+      expect((el.querySelector('#score-title') as HTMLInputElement).readOnly).toBe(true);
+      button('Half note').dispatchEvent(new MouseEvent('pointerdown', { button: 0, bubbles: true }));
+      button('Repeat sign').dispatchEvent(new MouseEvent('pointerdown', { button: 0, bubbles: true }));
+      expect(store.paletteDrag()).toBeNull();
+      expect(store.repeatDrag()).toBe(false);
+      expect(el.textContent).toContain('Read mode');
+      for (const label of ['Play', 'Stop', 'Zoom in', 'Delete score']) expect(button(label).disabled, label).toBe(false);
+      for (const text of ['Export WAV', 'Export PDF']) expect(byText(text).disabled, text).toBe(false);
+    });
+
+    it('is left with Edit, and comes back with Done editing', async () => {
+      await open(withNote(), false);
+      byText('Edit').click();
+      fixture.detectChanges();
+      expect(store.editMode()).toBe(true);
+      expect(button('Half note').disabled).toBe(false);
+      expect((el.querySelector('#score-bpm') as HTMLInputElement).disabled).toBe(false);
+      byText('Done editing').click();
+      fixture.detectChanges();
+      expect(store.editMode()).toBe(false);
+      expect(button('Half note').disabled).toBe(true);
+    });
+
+    it('is back after leaving the view', async () => {
+      await open(withNote());
+      fixture.destroy();
+      expect(store.editMode()).toBe(false);
+    });
   });
 
   describe('PDF export', () => {

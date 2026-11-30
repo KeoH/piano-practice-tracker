@@ -8,7 +8,9 @@
         <input
           #titleIn
           id="score-title"
-          class="-mx-2 min-w-0 rounded-lg border border-transparent bg-transparent px-2 py-0.5 text-[22px] leading-tight font-semibold tracking-[-0.01em] text-fg-strong hover:border-line focus:border-line-hover focus:outline-none"
+          class="-mx-2 min-w-0 rounded-lg border border-transparent bg-transparent px-2 py-0.5 text-[22px] leading-tight font-semibold tracking-[-0.01em] text-fg-strong focus:outline-none"
+          [class]="store.editMode() ? 'hover:border-line focus:border-line-hover' : 'cursor-default'"
+          [readOnly]="!store.editMode()"
           [value]="doc.title"
           (blur)="saveTitle(titleIn)"
           (keydown.enter)="titleIn.blur()"
@@ -19,6 +21,16 @@
         <app-score-piece-select class="mt-1" [scoreId]="doc.id" />
       </div>
       <div class="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          class="btn"
+          [class]="store.editMode() ? 'btn-primary' : ''"
+          [title]="(store.editMode() ? 'score.editDoneHint' : 'score.editHint') | t"
+          (click)="store.setEditMode(!store.editMode())"
+        >
+          <app-icon [name]="store.editMode() ? 'check' : 'pencil'" [size]="15" /> {{ (store.editMode() ? 'score.editDone' : 'score.edit') | t }}
+        </button>
+        <span class="h-6 w-px bg-line-strong" aria-hidden="true"></span>
         <button type="button" class="btn" [disabled]="!notes() || !api.available" (click)="store.useAsChallenge()">
           <app-icon name="target" [size]="15" /> {{ 'fragments.useAsChallenge' | t }}
         </button>
@@ -29,10 +41,10 @@
           <app-icon name="download" [size]="15" /> {{ (exportingPdf() ? 'export.exporting' : 'export.pdf') | t }}
         </button>
         <span class="h-6 w-px bg-line-strong" aria-hidden="true"></span>
-        <button type="button" class="btn btn-ghost btn-icon" [disabled]="!store.canUndo()" (click)="store.undo()" [attr.aria-label]="'score.undo' | t" [title]="'score.undo' | t">
+        <button type="button" class="btn btn-ghost btn-icon" [disabled]="!store.editMode() || !store.canUndo()" (click)="store.undo()" [attr.aria-label]="'score.undo' | t" [title]="'score.undo' | t">
           <app-icon name="undo" [size]="17" />
         </button>
-        <button type="button" class="btn btn-ghost btn-icon" [disabled]="!store.canRedo()" (click)="store.redo()" [attr.aria-label]="'score.redo' | t" [title]="'score.redo' | t">
+        <button type="button" class="btn btn-ghost btn-icon" [disabled]="!store.editMode() || !store.canRedo()" (click)="store.redo()" [attr.aria-label]="'score.redo' | t" [title]="'score.redo' | t">
           <app-icon name="redo" [size]="17" />
         </button>
         <button type="button" class="btn btn-ghost btn-icon hover:text-rec-soft" (click)="deleteScore()" [attr.aria-label]="'score.delete' | t" [title]="'score.delete' | t">
@@ -81,11 +93,12 @@
             @for (k of palette; track k) {
               <button
                 type="button"
-                class="flex h-11 w-11 touch-none items-center justify-center rounded-[10px] border text-[30px] leading-none select-none lg:w-full"
+                class="flex h-11 w-11 touch-none items-center justify-center rounded-[10px] border text-[30px] leading-none select-none disabled:cursor-default disabled:opacity-40 lg:w-full"
                 [class]="store.kind() === k ? 'border-accent/60 bg-accent/15 text-accent-hover' : 'border-line-strong bg-ink-750 text-fg hover:border-line-hover'"
                 [attr.aria-pressed]="store.kind() === k"
                 [attr.aria-label]="valueLabel(k)"
                 [title]="valueLabel(k)"
+                [disabled]="!store.editMode()"
                 (pointerdown)="startDrag($event, k)"
                 (click)="store.chooseKind(k)"
               >
@@ -96,7 +109,7 @@
               type="button"
               class="btn h-11 w-11 justify-center px-0 text-lg lg:w-full"
               [class]="store.dotted() ? 'border-accent/45 bg-accent/15 text-accent-hover' : ''"
-              [disabled]="!canDot(store.kind())"
+              [disabled]="!store.editMode() || !canDot(store.kind())"
               [attr.aria-pressed]="store.dotted()"
               [attr.aria-label]="'score.dotted' | t"
               [title]="'score.dotted' | t"
@@ -144,6 +157,7 @@
             [attr.aria-pressed]="store.accidental() === 'sharp'"
             [attr.aria-label]="'score.sharp' | t"
             [title]="'score.sharp' | t"
+            [disabled]="!store.editMode()"
             (click)="store.toggleAccidental('sharp')"
           >
             <span class="music text-[26px] leading-none -translate-y-[8px]" aria-hidden="true">♯</span>
@@ -155,6 +169,7 @@
             [attr.aria-pressed]="store.accidental() === 'flat'"
             [attr.aria-label]="'score.flat' | t"
             [title]="'score.flat' | t"
+            [disabled]="!store.editMode()"
             (click)="store.toggleAccidental('flat')"
           >
             <span class="music text-[26px] leading-none -translate-y-[8px]" aria-hidden="true">♭</span>
@@ -166,6 +181,7 @@
             [attr.aria-pressed]="store.repeatTool()"
             [attr.aria-label]="'score.repeat' | t"
             [title]="'score.repeatHint' | t"
+            [disabled]="!store.editMode()"
             (pointerdown)="startRepeatDrag($event)"
             (click)="store.toggleRepeatTool()"
           >
@@ -180,7 +196,9 @@
 
         <!-- The selected note, or what to do -->
         <div class="flex min-w-0 flex-1 flex-col gap-2.5 text-[12.5px] leading-relaxed text-muted lg:flex-none">
-          @if (store.selectedNote()) {
+          @if (!store.editMode()) {
+            <span class="leading-snug text-fg" role="status">{{ 'score.readHint' | t }}</span>
+          } @else if (store.selectedNote()) {
             <span class="text-fg">{{ selectedLabel() }}</span>
             <button type="button" class="btn h-8 hover:text-rec-soft" (click)="store.removeSelected()">
               <app-icon name="trash" [size]="14" /> {{ 'score.removeNote' | t }}
@@ -214,6 +232,7 @@
                 [min]="MIN_BPM"
                 [max]="MAX_BPM"
                 [value]="doc.bpm"
+                [disabled]="!store.editMode()"
                 (change)="setBpm(bpmIn)"
               />
               <span class="text-faint">{{ 'score.bpmUnit' | t }}</span>
@@ -222,7 +241,7 @@
 
           <div class="flex items-center justify-between gap-2">
             <label for="score-meter" class="text-muted">{{ 'score.timeSignature' | t }}</label>
-            <select id="score-meter" class="field tabular h-[34px] w-[84px] px-2 py-0 text-[13px]" (change)="setMeter($any($event.target).value)">
+            <select id="score-meter" class="field tabular h-[34px] w-[84px] px-2 py-0 text-[13px]" [disabled]="!store.editMode()" (change)="setMeter($any($event.target).value)">
               @for (m of timeSignatures; track m.beats) {
                 <option [value]="m.beats + '/' + m.beat_unit" [selected]="m.beats === doc.beats && m.beat_unit === doc.beat_unit">{{ m.beats }}/{{ m.beat_unit }}</option>
               }
@@ -232,11 +251,11 @@
           <div class="flex items-center justify-between gap-2">
             <span class="text-muted" id="score-bars-label">{{ 'score.barsLabel' | t }}</span>
             <div class="flex items-center gap-1" role="group" aria-labelledby="score-bars-label">
-              <button type="button" class="btn btn-icon h-[34px] w-[34px]" [disabled]="doc.bars <= minBars(doc)" (click)="store.setBars(doc.bars - 1)" [attr.aria-label]="'score.removeBar' | t" [title]="'score.removeBar' | t">
+              <button type="button" class="btn btn-icon h-[34px] w-[34px]" [disabled]="!store.editMode() || doc.bars <= minBars(doc)" (click)="store.setBars(doc.bars - 1)" [attr.aria-label]="'score.removeBar' | t" [title]="'score.removeBar' | t">
                 <app-icon name="minus" [size]="15" />
               </button>
               <span class="tabular w-7 text-center text-[13px] text-fg">{{ doc.bars }}</span>
-              <button type="button" class="btn btn-icon h-[34px] w-[34px]" [disabled]="!canAddBar()" (click)="store.setBars(doc.bars + 1)" [attr.aria-label]="'score.addBar' | t" [title]="'score.addBar' | t">
+              <button type="button" class="btn btn-icon h-[34px] w-[34px]" [disabled]="!store.editMode() || !canAddBar()" (click)="store.setBars(doc.bars + 1)" [attr.aria-label]="'score.addBar' | t" [title]="'score.addBar' | t">
                 <app-icon name="plus" [size]="15" />
               </button>
             </div>
@@ -244,7 +263,7 @@
 
           <div class="flex items-center justify-between gap-2">
             <label for="score-pickup" class="text-muted">{{ 'score.pickup' | t }}</label>
-            <select id="score-pickup" class="field tabular h-[34px] w-[112px] px-2 py-0 text-[13px]" (change)="store.setPickup(+$any($event.target).value); $any($event.target).value = '' + (store.doc()?.pickup_ticks ?? 0)">
+            <select id="score-pickup" class="field tabular h-[34px] w-[112px] px-2 py-0 text-[13px]" [disabled]="!store.editMode()" (change)="store.setPickup(+$any($event.target).value); $any($event.target).value = '' + (store.doc()?.pickup_ticks ?? 0)">
               @for (o of pickupOptions(); track o.ticks) {
                 <option [value]="o.ticks" [selected]="o.ticks === doc.pickup_ticks">{{ o.label }}</option>
               }
@@ -274,7 +293,9 @@
         </div>
 
         <p class="text-[12.5px] text-faint">{{ 'score.saveHint' | t }}</p>
-        <p class="text-[12.5px] text-faint">{{ 'score.shortcuts' | t }}</p>
+        @if (store.editMode()) {
+          <p class="text-[12.5px] text-faint">{{ 'score.shortcuts' | t }}</p>
+        }
       </div>
     </div>
   </div>

@@ -64,6 +64,9 @@ const SAVE_DELAY_MS = 400;
  * and the tool (note value, dot, accidental). The document is edited locally and saved whole, a
  * moment after the last edit; saving regenerates the library fragment on the backend. Playback
  * uses the notes as they are in the editor, saved or not.
+ *
+ * A score opens in read mode, so a stray key or click changes nothing: every action that edits it
+ * does nothing until edit mode is turned on (`setEditMode`).
  */
 @Injectable({ providedIn: 'root' })
 export class ScoreStore {
@@ -84,6 +87,8 @@ export class ScoreStore {
   readonly doc = signal<ScoreDto | null>(null);
   readonly loading = signal(false);
   readonly selectedNoteId = signal<string | null>(null);
+  /** Whether the open score can be edited. Turned on with `setEditMode`. */
+  readonly editMode = signal(false);
   /**
    * Whether the selected note was chosen by clicking it. Then the palette edits it (choosing another value
    * changes it); a note that was just placed is selected too, but the palette is for the next ones.
@@ -173,8 +178,7 @@ export class ScoreStore {
     this.scores.set([]);
     this.selectedId.set(null);
     this.doc.set(null);
-    this.selectedNoteId.set(null);
-    this.clearRepeat();
+    this.setEditMode(false);
     this.clearHistory();
   }
 
@@ -195,8 +199,7 @@ export class ScoreStore {
     await this.flush();
     this.selectedId.set(id);
     this.doc.set(null);
-    this.selectedNoteId.set(null);
-    this.clearRepeat();
+    this.setEditMode(false);
     this.clearHistory();
     if (id) await this.reload();
   }
@@ -255,7 +258,9 @@ export class ScoreStore {
       this.loadRequest++;
       this.selectedId.set(s.id);
       this.doc.set(s);
-      this.selectedNoteId.set(null);
+      this.setEditMode(false);
+      // An empty score has nothing to read: it opens ready to be written.
+      this.editMode.set(true);
       this.clearHistory();
       await this.refreshList();
     } catch (err) {
@@ -315,10 +320,21 @@ export class ScoreStore {
 
   // ---- Editing, history and saving ----
 
+  /** Turns edit mode on or off. Leaving it lets go of what was selected or being dragged. */
+  setEditMode(on: boolean): void {
+    this.editMode.set(on);
+    if (on) return;
+    this.selectedNoteId.set(null);
+    this.editing.set(false);
+    this.accidental.set(null);
+    this.paletteDrag.set(null);
+    this.clearRepeat();
+  }
+
   /** Applies an edit (undoable) and schedules the save; the playing score hears it at once. */
   private update(fn: (d: ScoreDto) => ScoreDto | null): boolean {
     const d = this.doc();
-    if (!d) return false;
+    if (!d || !this.editMode()) return false;
     const next = fn(d);
     if (!next || next === d) return false;
     this.past.update((p) => [...p.slice(-(HISTORY_LIMIT - 1)), d]);
@@ -340,6 +356,7 @@ export class ScoreStore {
   }
 
   undo(): void {
+    if (!this.editMode()) return;
     const d = this.doc();
     const prev = this.past().at(-1);
     if (!d || !prev) return;
@@ -349,6 +366,7 @@ export class ScoreStore {
   }
 
   redo(): void {
+    if (!this.editMode()) return;
     const d = this.doc();
     const next = this.future().at(-1);
     if (!d || !next) return;
@@ -429,6 +447,7 @@ export class ScoreStore {
   }
 
   setBars(bars: number): void {
+    if (!this.editMode()) return;
     const d = this.doc();
     if (!d) return;
     if (!this.update((doc) => resizeBars(doc, bars))) {
@@ -437,6 +456,7 @@ export class ScoreStore {
   }
 
   setTimeSignature(beats: number, beatUnit: number): void {
+    if (!this.editMode()) return;
     const d = this.doc();
     if (!d || (d.beats === beats && d.beat_unit === beatUnit)) return;
     if (!this.update((doc) => setTimeSignature(doc, beats, beatUnit))) this.toast.warning(this.i18n.t('score.cantChangeMeter'));
@@ -460,6 +480,7 @@ export class ScoreStore {
    * note's value at once, plain (the dot is a separate choice, so a dotted half note becomes a half note).
    */
   chooseKind(kind: NoteKind): void {
+    if (!this.editMode()) return;
     this.setKind(kind);
     if (this.editedNote()) this.dotted.set(false);
     this.applyToolToSelected();
@@ -467,6 +488,7 @@ export class ScoreStore {
 
   /** Dots or undots: the tool for the next notes and, if a note was selected by clicking it, that note at once. */
   toggleDotted(): void {
+    if (!this.editMode()) return;
     if (!canDot(this.kind())) return;
     this.dotted.update((v) => !v);
     this.applyToolToSelected();
@@ -474,6 +496,7 @@ export class ScoreStore {
 
   /** Sharp or flat: for the notes placed next and for the selected note. */
   toggleAccidental(accidental: Accidental): void {
+    if (!this.editMode()) return;
     this.accidental.update((a) => (a === accidental ? null : accidental));
     const id = this.selectedNoteId();
     if (id) this.update((d) => toggleAccidental(d, id, accidental));
@@ -483,6 +506,7 @@ export class ScoreStore {
 
   /** Selects a note (or none) the way a click does: the palette shows its value and edits it. */
   selectNote(id: string | null): void {
+    if (id !== null && !this.editMode()) return;
     if (id !== null) this.repeatSelected.set(false);
     this.selectedNoteId.set(id);
     this.editing.set(id !== null);
@@ -511,6 +535,7 @@ export class ScoreStore {
 
   /** Puts a note of the current value at `tick`, on the line or space `step` of `staff`. */
   placeNote(staff: StaffName, tick: number, step: number): boolean {
+    if (!this.editMode()) return false;
     const d = this.doc();
     const pitch = pitchAt(staff, step, this.accidental());
     if (!d || !pitch) return false;
@@ -533,6 +558,7 @@ export class ScoreStore {
 
   /** Moves a note to `tick` and `step` of `staff` (either hand). */
   moveTo(id: string, staff: StaffName, tick: number, step: number): boolean {
+    if (!this.editMode()) return false;
     const ref = findNote(this.doc(), id);
     if (!ref) return false;
     const pitch = pitchAt(staff, step, ref.note.accidental);
@@ -570,6 +596,7 @@ export class ScoreStore {
 
   /** Ties the selected note to the next one of the same pitch (adding it if it is not there), or unties it. */
   toggleTieSelected(): void {
+    if (!this.editMode()) return;
     const id = this.selectedNoteId();
     if (!id) return;
     if (!this.update((d) => toggleTie(d, id, newId()))) this.toast.warning(this.i18n.t('score.noRoomTie'));
@@ -580,6 +607,7 @@ export class ScoreStore {
    * start, or takes it away with `null`. A sign put on the staff is selected, like a note that was just placed.
    */
   setRepeatBar(bar: number | null): void {
+    if (!this.editMode()) return;
     this.update((d) => setRepeatBar(d, bar));
     this.repeatTool.set(false);
     this.repeatSelected.set(bar !== null && this.doc()?.repeat_bar === bar);
@@ -588,6 +616,7 @@ export class ScoreStore {
 
   /** Chooses the repeat sign as the thing the next click on the staff puts (or lets it go). */
   toggleRepeatTool(): void {
+    if (!this.editMode()) return;
     this.repeatTool.update((v) => !v);
     if (this.repeatTool()) {
       this.selectedNoteId.set(null);
@@ -597,6 +626,7 @@ export class ScoreStore {
 
   /** Selects the sign that is on the staff. */
   selectRepeat(): void {
+    if (!this.editMode()) return;
     if (this.doc()?.repeat_bar == null) return;
     this.selectedNoteId.set(null);
     this.repeatTool.set(false);
@@ -617,6 +647,7 @@ export class ScoreStore {
 
   /** The slur key: slurs the selected note to the next one, or takes away the slur that starts at it. */
   toggleSlurSelected(): void {
+    if (!this.editMode()) return;
     const id = this.selectedNoteId();
     if (!id) return;
     if (!this.update((d) => toggleSlurFrom(d, id, newId()))) this.toast.warning(this.i18n.t('score.cantSlur'));
@@ -624,6 +655,7 @@ export class ScoreStore {
 
   /** Shift+click: slurs the selected note to `id` (a note of the same hand), or takes that slur away. */
   slurSelectedTo(id: string): void {
+    if (!this.editMode()) return;
     const from = this.selectedNoteId();
     if (!from || from === id) return;
     if (!this.update((d) => toggleSlur(d, from, id, newId()))) this.toast.warning(this.i18n.t('score.cantSlurHand'));
@@ -631,6 +663,7 @@ export class ScoreStore {
 
   /** Makes the first bar shorter (an anacrusis) or whole again (0 ticks). */
   setPickup(ticks: number): void {
+    if (!this.editMode()) return;
     const d = this.doc();
     if (!d || d.pickup_ticks === ticks) return;
     if (!this.update((doc) => setPickup(doc, ticks))) this.toast.warning(this.i18n.t('score.cantChangePickup'));

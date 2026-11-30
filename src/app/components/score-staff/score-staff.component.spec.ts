@@ -41,8 +41,34 @@ describe('ScoreStaffComponent', () => {
     TestBed.configureTestingModule({ providers: [mockApi({ previewNote: () => Promise.resolve() }).provider] });
     TestBed.inject(I18nService).setLang('en');
     store = TestBed.inject(ScoreStore);
+    store.setEditMode(true);
     fixture = TestBed.createComponent(ScoreStaffComponent);
     el = fixture.nativeElement;
+  });
+
+  it('ignores the pointer and the keyboard in read mode, but the ruler still moves the playhead', async () => {
+    await render({ treble: [n('a', 0, 480, 64)], repeat_bar: 1 });
+    store.setEditMode(false);
+    fixture.detectChanges();
+    const seek = vi.spyOn(store, 'seekToTick').mockResolvedValue();
+    const before = store.doc();
+    const l = layout();
+    expect(el.querySelectorAll('[role="button"], [tabindex]')).toHaveLength(0);
+    expect(noteEls()[0].getAttribute('aria-pressed')).toBeNull();
+
+    const x = noteX(l, 0);
+    const y = yOfStep(l.systems[0], 'treble', 0);
+    pointer(noteEls()[0], 'pointerdown', x, y);
+    pointer(window, 'pointermove', x + 60, y - 20);
+    pointer(window, 'pointerup', x + 60, y - 20);
+    noteEls()[0].dispatchEvent(new FocusEvent('focus'));
+    pointer(svg(), 'click', noteX(l, 960), y);
+    fixture.detectChanges();
+    expect(store.doc()).toBe(before);
+    expect(store.selectedNoteId()).toBeNull();
+
+    pointer(svg(), 'pointerdown', noteX(l, 960), l.systems[0].top + RULER_H / 2);
+    expect(seek).toHaveBeenCalled();
   });
 
   it('draws nothing without a score', () => {

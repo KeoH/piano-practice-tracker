@@ -119,7 +119,11 @@ export class ScoreEditorComponent {
 
   constructor() {
     void this.open();
-    inject(DestroyRef).onDestroy(() => void this.store.flush());
+    // Leaving the view ends the edit mode: coming back, the score is read-only again.
+    inject(DestroyRef).onDestroy(() => {
+      this.store.setEditMode(false);
+      void this.store.flush();
+    });
   }
 
   /** Refreshes the list and opens the last score. */
@@ -175,13 +179,13 @@ export class ScoreEditorComponent {
 
   /** Starts dragging the repeat sign from the palette; the staff takes the drop (or a click just chooses it). */
   protected startRepeatDrag(ev: PointerEvent): void {
-    if (ev.button !== 0) return;
+    if (ev.button !== 0 || !this.store.editMode()) return;
     this.store.repeatDrag.set(true);
   }
 
   /** Starts dragging a note value from the palette; the staff takes the drop (or a click just chooses it). */
   protected startDrag(ev: PointerEvent, kind: NoteKind): void {
-    if (ev.button !== 0) return;
+    if (ev.button !== 0 || !this.store.editMode()) return;
     this.store.paletteDrag.set({ kind, dotted: this.store.dotted() && canDot(kind) });
   }
 }

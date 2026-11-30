@@ -58,6 +58,7 @@ describe('ScoreStore', () => {
     TestBed.inject(I18nService).setLang('en');
     store = TestBed.inject(ScoreStore);
     await store.select('s1');
+    store.setEditMode(true);
   });
 
   afterEach(() => vi.useRealTimers());
@@ -69,6 +70,76 @@ describe('ScoreStore', () => {
     expect(store.doc()?.id).toBe('s1');
     expect(store.canUndo()).toBe(false);
     expect(store.key()).toBe(scoreKey('s1'));
+  });
+
+  describe('read mode', () => {
+    beforeEach(() => {
+      store.placeNote('treble', 0, 0);
+      store.placeNote('treble', 480, 1);
+      store.setRepeatBar(1);
+      store.selectNote(treble()[0].id);
+      store.setEditMode(false);
+    });
+
+    it('lets go of what was selected or held when edit mode ends', () => {
+      expect(store.selectedNote()).toBeNull();
+      expect(store.repeatSelected()).toBe(false);
+      expect(store.accidental()).toBeNull();
+      expect(store.paletteDrag()).toBeNull();
+    });
+
+    it('changes nothing, and warns about nothing', () => {
+      const before = store.doc();
+      const id = treble()[0].id;
+      store.selectNote(id);
+      store.selectRepeat();
+      store.toggleRepeatTool();
+      store.chooseKind('whole');
+      store.toggleDotted();
+      store.toggleAccidental('sharp');
+      expect(store.placeNote('bass', 0, 0)).toBe(false);
+      expect(store.moveTo(id, 'treble', 960, 3)).toBe(false);
+      store.removeSelected();
+      store.removeRepeat();
+      store.toggleTieSelected();
+      store.toggleSlurSelected();
+      store.slurSelectedTo(treble()[1].id);
+      store.shiftSelected(1);
+      store.nudgeSelected(480);
+      store.undo();
+      store.redo();
+      store.rename('Other');
+      store.setBpm(150);
+      store.setBars(9);
+      store.setTimeSignature(3, 4);
+      store.setPickup(480);
+      expect(store.doc()).toBe(before);
+      expect(store.selectedNoteId()).toBeNull();
+      expect(store.repeatSelected()).toBe(false);
+      expect(store.repeatTool()).toBe(false);
+      expect(store.kind()).toBe('quarter');
+      expect(TestBed.inject(ToastService).toasts()).toHaveLength(0);
+    });
+
+    it('still plays the score', async () => {
+      await store.togglePlay();
+      expect(mock.names()).toContain('playScore');
+    });
+
+    it('can be edited again, with the history kept', () => {
+      store.setEditMode(true);
+      store.undo();
+      expect(store.doc()!.repeat_bar).toBeNull();
+    });
+  });
+
+  it('opens another score in read mode, and a new one ready to be written', async () => {
+    await store.select('s2');
+    expect(store.editMode()).toBe(false);
+    await store.create();
+    expect(store.editMode()).toBe(true);
+    store.reset();
+    expect(store.editMode()).toBe(false);
   });
 
   it('places a note of the current value on a line of a staff and selects it', () => {
