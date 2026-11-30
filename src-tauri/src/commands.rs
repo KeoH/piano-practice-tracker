@@ -693,6 +693,22 @@ pub async fn export_score_pdf(dest_path: String, data_base64: String) -> Result<
     .map_err(|e| t!("backend.internal", e = e))?
 }
 
+/// Renders a score as it is in the editor (saved or not) to a 16-bit stereo WAV: what `play_score` plays, at
+/// the original tempo. Returns the path written (with a `.wav` extension added if it had none).
+#[tauri::command]
+pub async fn export_score_audio(state: State<'_, AppState>, score: ScoreDto, dest_path: String) -> Result<String, String> {
+    let sound_font = state.audio.sound_font().ok_or_else(|| t!("backend.export.noSoundfont"))?;
+    let dest = with_extension(dest_path, "wav");
+    tauri::async_runtime::spawn_blocking(move || {
+        let (events, duration_us) = score_playback(&score)?;
+        let mut wav = WavWriter::create(&dest, EXPORT_SAMPLE_RATE, 2)?;
+        audio_engine::render_events_offline(sound_font, events, duration_us, EXPORT_SAMPLE_RATE, |b| wav.write(b))?;
+        wav.finish(EXPORT_SAMPLE_RATE).map(|p| p.to_string_lossy().into_owned())
+    })
+    .await
+    .map_err(|e| t!("backend.internal", e = e))?
+}
+
 /// General MIDI programs the active SoundFont has (empty while none is loaded).
 #[tauri::command]
 pub async fn get_soundfont_programs(state: State<'_, AppState>) -> Result<Vec<u8>, String> {
@@ -2050,6 +2066,24 @@ mod tests {
 
     fn score_note(id: &str, tick: u32, key: u8) -> ScoreNoteDto {
         ScoreNoteDto { id: id.into(), tick, duration_ticks: 480, key, accidental: None, tie: false }
+    }
+
+    #[test]
+    fn a_score_is_exported_to_wav_as_it_is_in_the_editor() {
+        let fx = Fixture::new();
+        let mut doc = block_on(create_score(fx.state(), "Etude".into())).unwrap();
+        // Never saved: the notes come with the call, not from the vault.
+        doc.treble = vec![score_note("a", 0, 72)];
+
+        let written = block_on(export_score_audio(fx.state(), doc.clone(), fx.path("etude"))).unwrap();
+        assert!(written.ends_with("etude.wav"));
+        let bytes = std::fs::read(&written).unwrap();
+        assert!(bytes.starts_with(b"RIFF") && bytes.len() > 44);
+
+        // An invalid score is refused and nothing is written.
+        doc.treble = vec![score_note("a", 0, 72), score_note("b", 240, 74)];
+        assert!(block_on(export_score_audio(fx.state(), doc, fx.path("bad.wav"))).is_err());
+        assert!(!Path::new(&fx.path("bad.wav")).exists());
     }
 
     #[test]

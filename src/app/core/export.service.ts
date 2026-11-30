@@ -46,6 +46,11 @@ export function scorePdfKey(id: string): string {
   return `score:${id}.pdf`;
 }
 
+/** Key under which the WAV export of a score is marked busy. */
+export function scoreWavKey(id: string): string {
+  return `score:${id}.wav`;
+}
+
 /** Key under which the PDF export of a piece of the repertoire is marked busy. */
 export function piecePdfKey(id: string): string {
   return `piece:${id}.pdf`;
@@ -76,6 +81,11 @@ export class ExportService {
   async exportComposition(id: string, title: string, kind: CompositionExport): Promise<void> {
     const write = kind === 'wav' ? this.api.exportCompositionAudio.bind(this.api) : this.api.exportCompositionMidi.bind(this.api);
     await this.run(`${compositionKey(id)}.${kind}`, kind, title, (dest) => write(id, dest));
+  }
+
+  /** Exports a score as heard (WAV). The document is sent as it is, so edits not saved yet are in it. */
+  async exportScoreWav(score: ScoreDto): Promise<void> {
+    await this.run(scoreWavKey(score.id), 'wav', score.title, (dest) => this.api.exportScoreAudio(score, dest));
   }
 
   /** Exports a score as a PDF that looks like printed sheet music. The PDF is drawn here, the backend only writes it. */

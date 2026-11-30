@@ -208,6 +208,7 @@ pub fn run() {
             commands::export_composition_audio,
             commands::export_composition_midi,
             commands::export_score_pdf,
+            commands::export_score_audio,
             commands::get_practice_stats,
             commands::set_weekly_goal,
             commands::get_sessions,

@@ -519,6 +519,11 @@ export class TauriApiService {
     return this.call('export_score_pdf', { destPath, dataBase64 });
   }
 
+  /** Renders a score, as it is in the editor, to WAV; resolves with the path written. */
+  exportScoreAudio(score: ScoreDto, destPath: string): Promise<string> {
+    return this.call('export_score_audio', { score, destPath });
+  }
+
   /** Native "save as" dialog for a WAV file; returns null if cancelled. */
   pickWavSavePath(title: string, defaultName: string): Promise<string | null> {
     return this.pickSavePath(title, defaultName, { name: 'WAV', extensions: ['wav'] });

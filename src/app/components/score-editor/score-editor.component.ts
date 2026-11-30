@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject } from '@angular/core';
 import { ConfirmService } from '../../core/confirm.service';
-import { ExportService, scorePdfKey } from '../../core/export.service';
+import { ExportService, scorePdfKey, scoreWavKey } from '../../core/export.service';
 import { formatMs } from '../../core/format';
 import { I18nService } from '../../core/i18n/i18n.service';
 import { PluralPipe, TranslatePipe } from '../../core/i18n/translate.pipe';
@@ -81,6 +81,11 @@ export class ScoreEditorComponent {
   protected readonly exportingPdf = computed(() => {
     const d = this.store.doc();
     return !!d && this.exporter.isBusy(scorePdfKey(d.id));
+  });
+  /** The WAV is being rendered. */
+  protected readonly exportingWav = computed(() => {
+    const d = this.store.doc();
+    return !!d && this.exporter.isBusy(scoreWavKey(d.id));
   });
   protected readonly canZoomIn = computed(() => this.store.zoom() < SCORE_ZOOM_STEPS.at(-1)!);
   protected readonly canZoomOut = computed(() => this.store.zoom() > SCORE_ZOOM_STEPS[0]);

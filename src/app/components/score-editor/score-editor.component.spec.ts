@@ -67,6 +67,29 @@ describe('ScoreEditorComponent', () => {
     }, 15_000);
   });
 
+  describe('WAV export', () => {
+    const wavButton = () => [...el.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes('Export WAV'))!;
+
+    it('is disabled while the score is empty', async () => {
+      await open(score());
+      expect(wavButton().disabled).toBe(true);
+    });
+
+    it('asks where to save a WAV named after the score and sends the score as it is in the editor', async () => {
+      mock.set('pickWavSavePath', (_t: string, name: string) => Promise.resolve(`/out/${name}`));
+      mock.set('exportScoreAudio', (_s: ScoreDto, dest: string) => Promise.resolve(dest));
+      await open(score({ treble: [{ id: 'a', tick: 0, duration_ticks: 480, key: 72, accidental: null, tie: false }] }));
+      store.setBpm(120); // not saved yet
+      fixture.detectChanges();
+      wavButton().click();
+      await flush(20);
+      expect(mock.argsOf('pickWavSavePath')?.[1]).toBe('Étude.wav');
+      const [sent, dest] = mock.argsOf('exportScoreAudio') as [ScoreDto, string];
+      expect(sent.bpm).toBe(120);
+      expect(dest).toBe('/out/Étude.wav');
+    });
+  });
+
   it('offers to create the first score when there are none', async () => {
     await open(null);
     expect(el.textContent).toContain('Create a score');
