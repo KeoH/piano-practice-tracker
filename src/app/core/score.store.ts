@@ -25,6 +25,7 @@ import {
   pitchAt,
   place,
   removeNote,
+  removeSlurFrom,
   resizeBars,
   scoreKey,
   scoreTicks,
@@ -37,7 +38,6 @@ import {
   summarizeScore,
   toggleAccidental,
   toggleSlur,
-  toggleSlurFrom,
   toggleTie,
   validateScore,
 } from './score';
@@ -110,6 +110,8 @@ export class ScoreStore {
   readonly repeatDrag = signal(false);
   readonly repeatTool = signal(false);
   readonly repeatSelected = signal(false);
+  /** A slur was started at the selected note: the next note clicked on the staff ends it. */
+  readonly slurTool = signal(false);
   /** Spelling of the black keys that are placed next (and of the selected note when it changes). */
   readonly accidental = signal<Accidental | null>(null);
 
@@ -135,7 +137,7 @@ export class ScoreStore {
     return d ? pageTick(d, msToTicks(this.position(), d.bpm)) : 0;
   });
   readonly selectedNote = computed(() => findNote(this.doc(), this.selectedNoteId()));
-  /** Whether a slur starts at the selected note (the slur key then takes it away). */
+  /** Whether a slur starts at the selected note (the panel then offers to take it away). */
   readonly selectedStartsSlur = computed(() => {
     const id = this.selectedNoteId();
     return !!id && !!this.doc()?.slurs.some((sl) => sl.from === id);
@@ -328,6 +330,7 @@ export class ScoreStore {
     this.editing.set(false);
     this.accidental.set(null);
     this.paletteDrag.set(null);
+    this.slurTool.set(false);
     this.clearRepeat();
   }
 
@@ -344,6 +347,7 @@ export class ScoreStore {
   }
 
   private commit(next: ScoreDto): void {
+    this.slurTool.set(false); // any change (an edit, undo, redo) lets go of a slur that was started
     this.doc.set(next);
     this.dirty = true;
     this.scheduleSave();
@@ -508,6 +512,8 @@ export class ScoreStore {
   selectNote(id: string | null): void {
     if (id !== null && !this.editMode()) return;
     if (id !== null) this.repeatSelected.set(false);
+    // Selecting the same note again (it gets the focus back) keeps the slur that was started at it.
+    if (id !== this.selectedNoteId()) this.slurTool.set(false);
     this.selectedNoteId.set(id);
     this.editing.set(id !== null);
     this.syncTool();
@@ -619,6 +625,7 @@ export class ScoreStore {
     if (!this.editMode()) return;
     this.repeatTool.update((v) => !v);
     if (this.repeatTool()) {
+      this.slurTool.set(false);
       this.selectedNoteId.set(null);
       this.repeatSelected.set(false);
     }
@@ -628,6 +635,7 @@ export class ScoreStore {
   selectRepeat(): void {
     if (!this.editMode()) return;
     if (this.doc()?.repeat_bar == null) return;
+    this.slurTool.set(false);
     this.selectedNoteId.set(null);
     this.repeatTool.set(false);
     this.repeatSelected.set(true);
@@ -645,12 +653,33 @@ export class ScoreStore {
     this.repeatSelected.set(false);
   }
 
-  /** The slur key: slurs the selected note to the next one, or takes away the slur that starts at it. */
-  toggleSlurSelected(): void {
-    if (!this.editMode()) return;
+  /**
+   * The slur button and key: starts a slur at the selected note, which the next note clicked ends (see
+   * `finishSlur`). Pressing it again lets go.
+   */
+  toggleSlurTool(): void {
+    if (!this.editMode() || !this.selectedNoteId()) return;
+    this.slurTool.update((v) => !v);
+    if (this.slurTool()) this.repeatTool.set(false);
+  }
+
+  /**
+   * Ends the started slur at `id` (or takes away the one that already joins both notes). The selection is let
+   * go, so choosing a value for the notes that go in between does not change the first one. Clicking the first
+   * note again lets go of the slur; a note it cannot reach says so and keeps waiting.
+   */
+  finishSlur(id: string): void {
+    const from = this.selectedNoteId();
+    if (!this.editMode() || !this.slurTool() || !from) return;
+    if (id === from) this.slurTool.set(false);
+    else if (this.update((d) => toggleSlur(d, from, id, newId()))) this.selectNote(null);
+    else this.toast.warning(this.i18n.t('score.cantSlurHand'));
+  }
+
+  /** Takes away the shortest slur that starts at the selected note. */
+  removeSlurFromSelected(): void {
     const id = this.selectedNoteId();
-    if (!id) return;
-    if (!this.update((d) => toggleSlurFrom(d, id, newId()))) this.toast.warning(this.i18n.t('score.cantSlur'));
+    if (id) this.update((d) => removeSlurFrom(d, id));
   }
 
   /** Shift+click: slurs the selected note to `id` (a note of the same hand), or takes that slur away. */

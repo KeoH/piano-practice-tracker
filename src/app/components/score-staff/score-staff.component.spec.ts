@@ -296,6 +296,39 @@ describe('ScoreStaffComponent', () => {
       expect(arcs()).toHaveLength(2);
     });
 
+    it('ends a started slur on the note pressed, without selecting, focusing or moving it', async () => {
+      await render({ treble: phrase });
+      store.selectNote('a');
+      store.toggleSlurTool();
+      fixture.detectChanges();
+      const target = noteEls()[3];
+      pointer(target, 'pointerdown', 0, 0);
+      const press = new MouseEvent('mousedown', { button: 0, bubbles: true, cancelable: true });
+      target.dispatchEvent(press);
+      expect(press.defaultPrevented).toBe(true); // no focus, which would select it
+      pointer(window, 'pointermove', 80, -30);
+      pointer(window, 'pointerup', 80, -30);
+      expect(store.doc()!.slurs.map((x) => [x.from, x.to])).toEqual([['a', 'd']]);
+      expect(store.doc()!.treble).toEqual(phrase);
+      expect(store.selectedNoteId()).toBeNull();
+      expect(store.slurTool()).toBe(false);
+    });
+
+    it('lets go of a started slur on a click away from the notes, which places nothing', async () => {
+      await render({ treble: phrase });
+      store.selectNote('a');
+      store.toggleSlurTool();
+      const l = layout();
+      const at = { x: noteX(l, 1920), y: yOfStep(l.systems[0], 'treble', 2) };
+      pointer(window, 'pointermove', at.x, at.y);
+      fixture.detectChanges();
+      expect(el.querySelector('g[opacity="0.6"]')).toBeNull(); // no note follows the pointer
+      pointer(svg(), 'click', at.x, at.y);
+      expect(store.slurTool()).toBe(false);
+      expect(store.doc()!.treble).toHaveLength(4);
+      expect(store.selectedNoteId()).toBe('a');
+    });
+
     it('is drawn in a read-only view too, and shift-click slurs the selected note to another', async () => {
       await render({ treble: phrase });
       const down = (i: number, shiftKey: boolean) => {

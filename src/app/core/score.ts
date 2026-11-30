@@ -561,33 +561,14 @@ export function toggleSlur(s: ScoreDto, a: string, b: string, newId: string): Sc
   return { ...s, slurs: [...s.slurs, { id: newId, from: from.id, to: to.id }] };
 }
 
-/**
- * The note a slur from `id` goes to by default: one of the next onset on the same staff, the one
- * closest in pitch. `null` if nothing follows.
- */
-export function nextSlurTarget(s: ScoreDto, id: string): ScoreNoteDto | null {
-  const ref = findNote(s, id);
-  if (!ref) return null;
-  const later = staffNotes(s, ref.staff).filter((n) => n.tick > ref.note.tick);
-  if (!later.length) return null;
-  const tick = Math.min(...later.map((n) => n.tick));
-  return later.filter((n) => n.tick === tick).sort((a, b) => Math.abs(a.key - ref.note.key) - Math.abs(b.key - ref.note.key))[0];
-}
-
-/**
- * The slur key: removes the shortest slur that starts at the note, or, if there is none, slurs the note to
- * the next one (see `nextSlurTarget`). `null` if there is nothing to do.
- */
-export function toggleSlurFrom(s: ScoreDto, id: string, newId: string): ScoreDto | null {
+/** Takes away the shortest slur that starts at the note. `null` if none does. */
+export function removeSlurFrom(s: ScoreDto, id: string): ScoreDto | null {
   const ref = findNote(s, id);
   if (!ref) return null;
   const starts = slurLinks(s, ref.staff).filter((l) => l.from.id === id);
-  if (starts.length) {
-    const shortest = starts[starts.length - 1].slur; // sorted longest first among equal starts
-    return { ...s, slurs: s.slurs.filter((sl) => sl !== shortest) };
-  }
-  const to = nextSlurTarget(s, id);
-  return to ? toggleSlur(s, id, to.id, newId) : null;
+  if (!starts.length) return null;
+  const shortest = starts[starts.length - 1].slur; // sorted longest first among equal starts
+  return { ...s, slurs: s.slurs.filter((sl) => sl !== shortest) };
 }
 
 // ----------------------------------------------------------------------------------------------

@@ -102,8 +102,10 @@ describe('ScoreStore', () => {
       store.removeSelected();
       store.removeRepeat();
       store.toggleTieSelected();
-      store.toggleSlurSelected();
+      store.toggleSlurTool();
+      store.finishSlur(treble()[1].id);
       store.slurSelectedTo(treble()[1].id);
+      store.removeSlurFromSelected();
       store.shiftSelected(1);
       store.nudgeSelected(480);
       store.undo();
@@ -665,37 +667,75 @@ describe('ScoreStore', () => {
     expect(mock.argsOf('seekMidiPlayback')).toEqual([9000]);
   });
 
-  it('slurs the selected note to the next one, or to a note shift-clicked, and takes the slur away', () => {
+  it('starts a slur at the selected note and ends it at the note given, letting go of the selection', () => {
     for (let i = 0; i < 4; i++) store.placeNote('treble', i * 480, i);
-    const [a, b, c, d] = treble().map((n) => n.id);
+    const [a, , c, d] = treble().map((n) => n.id);
     store.selectNote(a);
-    store.toggleSlurSelected();
-    expect(store.doc()!.slurs.map((s) => [s.from, s.to])).toEqual([[a, b]]);
-    expect(store.selectedStartsSlur()).toBe(true);
-    store.slurSelectedTo(d);
-    expect(store.doc()!.slurs.map((s) => [s.from, s.to])).toEqual([[a, b], [a, d]]);
-    store.toggleSlurSelected(); // takes away the shortest one that starts at a
+    store.toggleSlurTool();
+    expect(store.slurTool()).toBe(true);
+    expect(store.doc()!.slurs).toEqual([]); // nothing is slurred yet
+    store.finishSlur(d); // not just the next note
     expect(store.doc()!.slurs.map((s) => [s.from, s.to])).toEqual([[a, d]]);
-    store.slurSelectedTo(d); // the same pair again
+    expect(store.slurTool()).toBe(false);
+    // Choosing the value of the notes in between leaves the first one alone.
+    expect(store.selectedNoteId()).toBeNull();
+    store.chooseKind('eighth');
+    expect(treble()[0].duration_ticks).toBe(480);
+
+    store.selectNote(a);
+    expect(store.selectedStartsSlur()).toBe(true);
+    store.slurSelectedTo(c); // shift+click, which keeps the selection
+    expect(store.selectedNoteId()).toBe(a);
+    store.removeSlurFromSelected(); // the shortest one that starts at a
+    expect(store.doc()!.slurs.map((s) => [s.from, s.to])).toEqual([[a, d]]);
+    store.toggleSlurTool();
+    store.finishSlur(d); // the same pair again takes it away
     expect(store.doc()!.slurs).toEqual([]);
-    expect(store.selectedStartsSlur()).toBe(false);
     store.undo();
-    expect(store.doc()!.slurs).toHaveLength(1);
-    store.selectNote(c);
-    store.slurSelectedTo(c); // not to itself
     expect(store.doc()!.slurs).toHaveLength(1);
   });
 
-  it('says so when there is no note to slur to, and drops a slur whose note is removed', () => {
+  it('lets go of a started slur when pressed again, on its own note, and when anything else happens', () => {
+    for (let i = 0; i < 3; i++) store.placeNote('treble', i * 480, i);
+    const [a, b] = treble().map((n) => n.id);
+    store.toggleSlurTool(); // the note just placed is selected
+    expect(store.slurTool()).toBe(true);
+    const start = () => {
+      store.selectNote(a);
+      if (!store.slurTool()) store.toggleSlurTool();
+      expect(store.slurTool()).toBe(true);
+    };
+    start();
+    store.toggleSlurTool();
+    expect(store.slurTool()).toBe(false);
+    start();
+    store.finishSlur(a);
+    expect(store.slurTool()).toBe(false);
+    expect(store.selectedNoteId()).toBe(a);
+    start();
+    store.selectNote(a); // the focus coming back to the same note
+    expect(store.slurTool()).toBe(true);
+    for (const other of [() => store.selectNote(b), () => store.selectNote(null), () => store.toggleRepeatTool(), () => store.shiftSelected(1), () => store.undo(), () => store.setEditMode(false)]) {
+      store.setEditMode(true);
+      store.clearRepeat();
+      start();
+      other();
+      expect(store.slurTool(), String(other)).toBe(false);
+    }
+    expect(store.doc()!.slurs).toEqual([]);
+    store.setEditMode(true);
+    store.selectNote(null);
+    store.toggleSlurTool(); // nothing to start it from
+    expect(store.slurTool()).toBe(false);
+  });
+
+  it('drops a slur whose note is removed', () => {
     store.placeNote('treble', 0, 0);
     store.placeNote('treble', 480, 1);
     const [a, b] = treble().map((n) => n.id);
-    store.selectNote(b);
-    store.toggleSlurSelected();
-    expect(store.doc()!.slurs).toEqual([]);
-    expect(TestBed.inject(ToastService).toasts().at(-1)?.message).toContain('no next note');
     store.selectNote(a);
-    store.toggleSlurSelected();
+    store.toggleSlurTool();
+    store.finishSlur(b);
     expect(store.doc()!.slurs).toHaveLength(1);
     store.selectNote(b);
     store.removeSelected();
@@ -706,8 +746,10 @@ describe('ScoreStore', () => {
     store.placeNote('treble', 0, 0);
     store.placeNote('bass', 480, 0);
     store.selectNote(treble()[0].id);
-    store.slurSelectedTo(bass()[0].id);
+    store.toggleSlurTool();
+    store.finishSlur(bass()[0].id);
     expect(store.doc()!.slurs).toEqual([]);
+    expect(store.slurTool()).toBe(true); // it keeps waiting for a note it can reach
     expect(TestBed.inject(ToastService).toasts().at(-1)?.message).toContain('same hand');
   });
 
@@ -715,7 +757,7 @@ describe('ScoreStore', () => {
     store.placeNote('treble', 0, 0);
     store.placeNote('treble', 480, 1);
     store.selectNote(treble()[0].id);
-    store.toggleSlurSelected();
+    store.slurSelectedTo(treble()[1].id);
     await vi.advanceTimersByTimeAsync(500);
     expect(saved.at(-1)!.slurs).toHaveLength(1);
   });

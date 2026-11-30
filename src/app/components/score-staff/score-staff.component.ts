@@ -231,7 +231,7 @@ interface NoteDrag {
             [attr.role]="canEdit() ? 'button' : 'img'"
             [attr.tabindex]="canEdit() ? 0 : null"
             class="outline-none"
-            [class]="(canEdit() ? 'cursor-grab touch-none ' : '') + (sel ? 'text-accent' : readonly() ? stateColor(n.id) : now ? 'text-ok' : 'text-fg')"
+            [class]="(canEdit() ? (store.slurTool() ? 'cursor-pointer touch-none ' : 'cursor-grab touch-none ') : '') + (sel ? 'text-accent' : readonly() ? stateColor(n.id) : now ? 'text-ok' : 'text-fg')"
             [class.opacity-30]="draggingId() === n.id"
             [attr.aria-label]="n.label"
             [attr.aria-pressed]="canEdit() ? sel : null"
@@ -480,6 +480,8 @@ export class ScoreStaffComponent {
   });
   private drag: NoteDrag | null = null;
   private suppressClick = false;
+  /** The last press on a note ended a slur, so it must not give that note the focus. */
+  private slurPress = false;
   /** The note being moved (once the pointer has gone past the threshold) and where it would land. */
   protected readonly draggingId = signal<string | null>(null);
   private readonly dragTarget = signal<NoteDrag['target']>(null);
@@ -489,6 +491,8 @@ export class ScoreStaffComponent {
     if (!d || !this.canEdit() || this.store.repeatDrag() || this.store.repeatTool()) return null;
     const l = this.layout();
     const palette = this.store.paletteDrag();
+    // While a slur waits for its last note, a click places nothing.
+    if (this.store.slurTool() && !palette) return null;
     // Moving a note shows the target; otherwise the tool follows the pointer.
     const moving = this.draggingId() ? this.drag : null;
     const base = moving ? moving.duration : palette ? durationTicks(palette.kind, palette.dotted) : this.store.toolTicks();
@@ -688,14 +692,25 @@ export class ScoreStaffComponent {
     if (p) this.pointerAt.set(p);
   }
 
-  /** A shift press must not focus the note (the `(focus)` handler would select it); a handler returning `false` would cancel every press. */
+  /**
+   * A shift press, or one that ends a slur, must not focus the note (the `(focus)` handler would select it); a
+   * handler returning `false` would cancel every press.
+   */
   protected keepSelection(ev: MouseEvent): void {
-    if (ev.shiftKey) ev.preventDefault();
+    if (ev.shiftKey || this.slurPress) ev.preventDefault();
+    this.slurPress = false;
   }
 
   protected noteDown(ev: PointerEvent, n: LabeledNote): void {
+    this.slurPress = false;
     if (!this.canEdit() || ev.button !== 0) return;
     ev.stopPropagation();
+    // A slur was started: this note ends it. It is neither selected nor dragged.
+    if (this.store.slurTool()) {
+      this.slurPress = true;
+      this.store.finishSlur(n.id);
+      return;
+    }
     // Shift+click slurs the selected note to this one (if they are in the same hand). The mousedown above keeps
     // the note from taking focus, which would select it (see `(focus)`) and move the start of the next slur.
     if (ev.shiftKey && this.store.selectedNoteId() && this.store.selectedNoteId() !== n.id) {
@@ -735,6 +750,11 @@ export class ScoreStaffComponent {
     if (!p || !d) return;
     const l = this.layout();
     if (inRuler(l, p.x, p.y)) return;
+    // A click away from the notes lets go of a started slur, without putting a note.
+    if (this.store.slurTool()) {
+      this.store.toggleSlurTool();
+      return;
+    }
     // With the repeat sign chosen, a click puts it on the closest bar line.
     if (this.store.repeatTool()) {
       const line = barLineAt(l, d, p.x, p.y);

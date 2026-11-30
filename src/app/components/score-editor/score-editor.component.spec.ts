@@ -48,7 +48,7 @@ describe('ScoreEditorComponent', () => {
   describe('read mode', () => {
     const withNote = () => score({ treble: [{ id: 'a', tick: 0, duration_ticks: 480, key: 72, accidental: null, tie: false }] });
     const byText = (text: string) => [...el.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent!.trim() === text)!;
-    const editing = ['Half note', 'Dotted note (.)', 'Sharp (#)', 'Flat (b)', 'Repeat sign', 'Tie to the next note (T)', 'Slur to the next note (L)', 'Add a bar', 'Remove a bar', 'Undo', 'Redo'];
+    const editing = ['Half note', 'Dotted note (.)', 'Sharp (#)', 'Flat (b)', 'Repeat sign', 'Tie to the next note (T)', 'Slur (L)', 'Add a bar', 'Remove a bar', 'Undo', 'Redo'];
 
     it('is how a score opens: nothing that edits it can be used', async () => {
       await open(withNote(), false);
@@ -182,7 +182,7 @@ describe('ScoreEditorComponent', () => {
     expect(aside.classList.contains('sticky')).toBe(true);
     const inside = (label: string) => !!aside.querySelector(`button[aria-label="${label}"]`);
     for (const label of [
-      'Play', 'Stop', 'Quarter note', 'Dotted note (.)', 'Sharp (#)', 'Flat (b)', 'Tie to the next note (T)', 'Slur to the next note (L)', 'Repeat sign',
+      'Play', 'Stop', 'Quarter note', 'Dotted note (.)', 'Sharp (#)', 'Flat (b)', 'Tie to the next note (T)', 'Slur (L)', 'Repeat sign',
       'Add a bar', 'Remove a bar', 'Zoom in', 'Zoom out',
     ]) {
       expect(inside(label), label).toBe(true);
@@ -233,19 +233,25 @@ describe('ScoreEditorComponent', () => {
     expect(el.querySelector('aside')!.textContent).toContain('After the pickup');
   });
 
-  it('slurs the selected note to the next one with the slur button, which is off without a note', async () => {
+  it('starts a slur with the slur button, which is off without a note, and removes it from the panel', async () => {
     await open();
-    expect(button('Slur to the next note (L)').disabled).toBe(true);
+    expect(button('Slur (L)').disabled).toBe(true);
     store.placeNote('treble', 0, 0);
     store.placeNote('treble', 480, 1);
-    store.selectNote(store.doc()!.treble[0].id);
+    const [a, b] = store.doc()!.treble.map((n) => n.id);
+    store.selectNote(a);
     fixture.detectChanges();
-    expect(button('Slur to the next note (L)').getAttribute('aria-pressed')).toBe('false');
-    button('Slur to the next note (L)').click();
+    expect(button('Slur (L)').getAttribute('aria-pressed')).toBe('false');
+    button('Slur (L)').click();
     fixture.detectChanges();
-    expect(store.doc()!.slurs).toHaveLength(1);
-    expect(button('Slur to the next note (L)').getAttribute('aria-pressed')).toBe('true');
-    button('Slur to the next note (L)').click();
+    expect(button('Slur (L)').getAttribute('aria-pressed')).toBe('true');
+    expect(el.textContent).toContain('Click the last note of the slur');
+    expect(store.doc()!.slurs).toEqual([]);
+    store.finishSlur(b);
+    store.selectNote(a);
+    fixture.detectChanges();
+    expect(button('Slur (L)').getAttribute('aria-pressed')).toBe('false');
+    [...el.querySelectorAll('button')].find((x) => x.textContent!.includes('Remove the slur'))!.click();
     expect(store.doc()!.slurs).toEqual([]);
   });
 

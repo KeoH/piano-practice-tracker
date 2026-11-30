@@ -138,11 +138,11 @@
             type="button"
             class="btn h-11 w-11 justify-center px-0 lg:w-full"
             [disabled]="!store.selectedNote()"
-            [class]="store.selectedStartsSlur() ? 'border-accent/45 bg-accent/15 text-accent-hover' : ''"
-            [attr.aria-pressed]="store.selectedStartsSlur()"
+            [class]="store.slurTool() ? 'border-accent/45 bg-accent/15 text-accent-hover' : ''"
+            [attr.aria-pressed]="store.slurTool()"
             [attr.aria-label]="'score.slur' | t"
             [title]="'score.slurHint' | t"
-            (click)="store.toggleSlurSelected()"
+            (click)="store.toggleSlurTool()"
           >
             <svg width="22" height="14" viewBox="0 0 22 14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
               <path d="M2 8 C5 -1 17 -1 20 8" />
@@ -200,6 +200,13 @@
             <span class="leading-snug text-fg" role="status">{{ 'score.readHint' | t }}</span>
           } @else if (store.selectedNote()) {
             <span class="text-fg">{{ selectedLabel() }}</span>
+            @if (store.slurTool()) {
+              <span class="leading-snug text-accent-hover" role="status">{{ 'score.slurChosen' | t }}</span>
+            } @else if (store.selectedStartsSlur()) {
+              <button type="button" class="btn h-8 hover:text-rec-soft" (click)="store.removeSlurFromSelected()">
+                <app-icon name="trash" [size]="14" /> {{ 'score.removeSlur' | t }}
+              </button>
+            }
             <button type="button" class="btn h-8 hover:text-rec-soft" (click)="store.removeSelected()">
               <app-icon name="trash" [size]="14" /> {{ 'score.removeNote' | t }}
             </button>
