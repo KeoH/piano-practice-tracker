@@ -44,7 +44,7 @@ import {
 import { TauriApiService } from './tauri-api.service';
 import { ToastService } from './toast.service';
 
-/** Zoom levels of the staff, in pixels per quarter note. */
+/** Horizontal spacing levels of the staff, in pixels per quarter note (the size is `UiPrefsStore.scoreScale`). */
 export const SCORE_ZOOM_STEPS = [48, 64, 80, 96, 128] as const;
 const DEFAULT_ZOOM = 80;
 
@@ -98,7 +98,7 @@ export class ScoreStore {
   /** The note value that is placed next. */
   readonly kind = signal<NoteKind>('quarter');
   readonly dotted = signal(false);
-  /** Staff zoom in pixels per quarter note. */
+  /** Horizontal spacing of the staff, in pixels per quarter note. */
   readonly zoom = signal<number>(DEFAULT_ZOOM);
   /** Value being dragged from the palette (the staff listens for the drop). */
   readonly paletteDrag = signal<PaletteDrag | null>(null);

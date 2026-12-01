@@ -39,6 +39,7 @@ import {
   staffStep,
 } from '../../core/score';
 import { ScoreStore } from '../../core/score.store';
+import { UiPrefsStore } from '../../core/ui-prefs.store';
 import {
   type CurveDraw,
   type NoteDraw,
@@ -115,8 +116,9 @@ interface NoteDrag {
         #svg
         role="group"
         class="block select-none"
-        [attr.width]="l.width"
-        [attr.height]="l.height"
+        [attr.width]="l.width * scale()"
+        [attr.height]="l.height * scale()"
+        [attr.viewBox]="'0 0 ' + l.width + ' ' + l.height"
         [attr.aria-label]="'score.staffLabel' | t: { title: sc.title }"
         (pointerdown)="rulerDown($event)"
         (click)="background($event)"
@@ -343,6 +345,7 @@ interface NoteDrag {
 })
 export class ScoreStaffComponent {
   protected readonly store = inject(ScoreStore);
+  private readonly prefs = inject(UiPrefsStore);
   private readonly i18n = inject(I18nService);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly svg = viewChild<ElementRef<SVGSVGElement>>('svg');
@@ -379,9 +382,17 @@ export class ScoreStaffComponent {
   protected readonly canEdit = computed(() => !this.readonly() && this.store.editMode());
   protected readonly doc = computed(() => this.score() ?? this.store.doc());
 
+  /**
+   * The editor's zoom: the whole score is drawn this much bigger. The layout and everything in it stay in
+   * their own units; only the SVG's size, the pointer and the scrolling are in screen pixels. A challenge
+   * is not zoomed.
+   */
+  protected readonly scale = computed(() => (this.readonly() ? 1 : this.prefs.scoreScale()));
+
   protected readonly layout = computed(() => {
     const d = this.doc();
-    const width = this.viewW();
+    // The width of the view in layout units: zoomed out, more bars fit in a line.
+    const width = this.viewW() / this.scale();
     return layoutOf(d ?? { beats: 4, beat_unit: 4, bars: 1, pickup_ticks: 0 }, this.zoom() ?? this.store.zoom(), width > 0 ? width : Number.POSITIVE_INFINITY);
   });
   /** What each system draws apart from the notes. */
@@ -535,7 +546,7 @@ export class ScoreStaffComponent {
     this.viewW.set(Math.max(0, Math.floor(this.host.nativeElement.clientWidth)));
   }
 
-  /** Brings the system at `top` (pixels from the top of the score) into view in the scrolling ancestor. */
+  /** Brings the system at `top` (layout units from the top of the score) into view in the scrolling ancestor. */
   private scrollTo(top: number): void {
     const el = this.host.nativeElement;
     let parent: HTMLElement | null = el.parentElement;
@@ -543,8 +554,8 @@ export class ScoreStaffComponent {
     if (!parent) return;
     const box = el.getBoundingClientRect();
     const view = parent.getBoundingClientRect();
-    const y0 = box.top + top;
-    if (y0 < view.top + 8 || y0 + SYSTEM_H > view.bottom - 8) parent.scrollTop += y0 - view.top - 80;
+    const y0 = box.top + top * this.scale();
+    if (y0 < view.top + 8 || y0 + SYSTEM_H * this.scale() > view.bottom - 8) parent.scrollTop += y0 - view.top - 80;
   }
 
   /** Text colour of a note by how it went in the challenge. */
@@ -592,12 +603,12 @@ export class ScoreStaffComponent {
 
   // ---- Pointer ----
 
-  /** Point of the SVG under a pointer event (the SVG is drawn at its natural size). */
+  /** Point of the layout under a pointer event. */
   private point(ev: { clientX: number; clientY: number }): { x: number; y: number } | null {
     const el = this.svg()?.nativeElement;
     if (!el) return null;
     const r = el.getBoundingClientRect();
-    return { x: ev.clientX - r.left, y: ev.clientY - r.top };
+    return { x: (ev.clientX - r.left) / this.scale(), y: (ev.clientY - r.top) / this.scale() };
   }
 
   /** Where a note of `duration` would be put for a pointer position, snapped to the grid of its value. */

@@ -22,6 +22,7 @@ import {
 } from '../../core/score';
 import { SCORE_ZOOM_STEPS, ScoreStore } from '../../core/score.store';
 import { TauriApiService } from '../../core/tauri-api.service';
+import { SCORE_SCALE_STEPS, UiPrefsStore } from '../../core/ui-prefs.store';
 import { IconComponent } from '../icon/icon.component';
 import { RateSelectComponent } from '../rate-select/rate-select.component';
 import { ScorePieceSelectComponent } from '../score-piece-select/score-piece-select.component';
@@ -54,6 +55,7 @@ const GLYPH_LIFT: Record<NoteKind, number> = { whole: -9, half: -2, quarter: -2,
 })
 export class ScoreEditorComponent {
   protected readonly store = inject(ScoreStore);
+  protected readonly prefs = inject(UiPrefsStore);
   protected readonly api = inject(TauriApiService);
   private readonly i18n = inject(I18nService);
   private readonly confirm = inject(ConfirmService);
@@ -87,8 +89,13 @@ export class ScoreEditorComponent {
     const d = this.store.doc();
     return !!d && this.exporter.isBusy(scoreWavKey(d.id));
   });
-  protected readonly canZoomIn = computed(() => this.store.zoom() < SCORE_ZOOM_STEPS.at(-1)!);
-  protected readonly canZoomOut = computed(() => this.store.zoom() > SCORE_ZOOM_STEPS[0]);
+  /** Zoom of the whole score, as a percentage. */
+  protected readonly zoomPercent = computed(() => Math.round(this.prefs.scoreScale() * 100));
+  protected readonly canZoomIn = computed(() => this.prefs.scoreScale() < SCORE_SCALE_STEPS.at(-1)!);
+  protected readonly canZoomOut = computed(() => this.prefs.scoreScale() > SCORE_SCALE_STEPS[0]);
+  /** The spacing (`ScoreStore.zoom`, pixels per quarter note) can still change. */
+  protected readonly canSpaceMore = computed(() => this.store.zoom() < SCORE_ZOOM_STEPS.at(-1)!);
+  protected readonly canSpaceLess = computed(() => this.store.zoom() > SCORE_ZOOM_STEPS[0]);
   /** Pickup lengths the time signature allows, in half beats (0 = none). */
   protected readonly pickupOptions = computed(() => {
     const d = this.store.doc();
@@ -171,7 +178,7 @@ export class ScoreEditorComponent {
     if (ok) await this.store.remove(d.id);
   }
 
-  protected zoom(direction: 1 | -1): void {
+  protected space(direction: 1 | -1): void {
     const steps: readonly number[] = SCORE_ZOOM_STEPS;
     const i = steps.indexOf(this.store.zoom());
     this.store.zoom.set(steps[Math.min(steps.length - 1, Math.max(0, (i < 0 ? 2 : i) + direction))]);

@@ -6,6 +6,7 @@ import { I18nService } from '../../core/i18n/i18n.service';
 import type { ScoreDto } from '../../core/models';
 import { newScore } from '../../core/score';
 import { ScoreStore } from '../../core/score.store';
+import { UiPrefsStore } from '../../core/ui-prefs.store';
 import { ScoreEditorComponent } from './score-editor.component';
 import { ScoreListComponent } from '../score-list/score-list.component';
 
@@ -31,6 +32,7 @@ describe('ScoreEditorComponent', () => {
   }
 
   beforeEach(() => {
+    localStorage.clear();
     mock = mockApi({ saveScore: (d: ScoreDto) => Promise.resolve(d), createScore: () => Promise.resolve(score()), deleteScore: () => Promise.resolve(), getScores: () => Promise.resolve([]) });
     TestBed.configureTestingModule({ providers: [mock.provider] });
     TestBed.inject(I18nService).setLang('en');
@@ -183,7 +185,7 @@ describe('ScoreEditorComponent', () => {
     const inside = (label: string) => !!aside.querySelector(`button[aria-label="${label}"]`);
     for (const label of [
       'Play', 'Stop', 'Quarter note', 'Dotted note (.)', 'Sharp (#)', 'Flat (b)', 'Tie to the next note (T)', 'Slur (L)', 'Repeat sign',
-      'Add a bar', 'Remove a bar', 'Zoom in', 'Zoom out',
+      'Add a bar', 'Remove a bar', 'Zoom in', 'Zoom out', 'Notes closer together', 'Notes further apart',
     ]) {
       expect(inside(label), label).toBe(true);
     }
@@ -327,16 +329,43 @@ describe('ScoreEditorComponent', () => {
     expect(store.doc()!.title).toBe('Prelude');
   });
 
-  it('zooms the staff in and out within its limits', async () => {
-    await open();
-    for (let i = 0; i < 8; i++) {
+  it('zooms the whole score within its limits, also in read mode, and goes back to 100%', async () => {
+    await open(score(), false);
+    const prefs = TestBed.inject(UiPrefsStore);
+    const reset = () => [...el.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.getAttribute('aria-label')?.includes('back to 100%'))!;
+    const height = () => +el.querySelector('app-score-staff svg')!.getAttribute('height')!;
+    const natural = height();
+    expect(reset().textContent!.trim()).toBe('100%');
+    for (let i = 0; i < 12; i++) {
       button('Zoom in').click();
       fixture.detectChanges();
     }
-    expect(store.zoom()).toBe(128);
+    expect(prefs.scoreScale()).toBe(2);
+    expect(reset().textContent!.trim()).toBe('200%');
+    expect(height()).toBe(natural * 2);
     expect(button('Zoom in').disabled).toBe(true);
-    for (let i = 0; i < 8; i++) {
+    for (let i = 0; i < 12; i++) {
       button('Zoom out').click();
+      fixture.detectChanges();
+    }
+    expect(prefs.scoreScale()).toBe(0.6);
+    expect(button('Zoom out').disabled).toBe(true);
+    reset().click();
+    fixture.detectChanges();
+    expect(prefs.scoreScale()).toBe(1);
+    expect(height()).toBe(natural);
+  });
+
+  it('spreads the notes or brings them together within its limits', async () => {
+    await open();
+    for (let i = 0; i < 8; i++) {
+      button('Notes further apart').click();
+      fixture.detectChanges();
+    }
+    expect(store.zoom()).toBe(128);
+    expect(button('Notes further apart').disabled).toBe(true);
+    for (let i = 0; i < 8; i++) {
+      button('Notes closer together').click();
       fixture.detectChanges();
     }
     expect(store.zoom()).toBe(48);
