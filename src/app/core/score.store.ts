@@ -1,7 +1,7 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
 import { newId } from './composition';
 import { I18nService } from './i18n/i18n.service';
-import type { Accidental, ScoreDto, ScoreSummaryDto } from './models';
+import type { Accidental, DynamicLevel, HairpinKind, ScoreDto, ScoreSummaryDto } from './models';
 import type { NoteKind } from './music';
 import { ChallengeStore } from './challenge.store';
 import { CompositionStore } from './composition.store';
@@ -17,14 +17,21 @@ import {
   chordDuration,
   durationTicks,
   findNote,
+  hairpinAt,
   moveNote,
   notatedValue,
   msToTicks,
   pageTick,
   performedTick,
   pitchAt,
+  repitch,
+  setKeySignature,
+  type Spelling,
   place,
+  removeHairpinAt,
   removeNote,
+  removeSlurFrom,
+  rollableChord,
   resizeBars,
   scoreKey,
   scoreTicks,
@@ -36,15 +43,17 @@ import {
   shiftStep,
   summarizeScore,
   toggleAccidental,
+  toggleArpeggio,
+  toggleDynamic,
+  toggleHairpin,
   toggleSlur,
-  toggleSlurFrom,
   toggleTie,
   validateScore,
 } from './score';
 import { TauriApiService } from './tauri-api.service';
 import { ToastService } from './toast.service';
 
-/** Zoom levels of the staff, in pixels per quarter note. */
+/** Horizontal spacing levels of the staff, in pixels per quarter note (the size is `UiPrefsStore.scoreScale`). */
 export const SCORE_ZOOM_STEPS = [48, 64, 80, 96, 128] as const;
 const DEFAULT_ZOOM = 80;
 
@@ -64,6 +73,9 @@ const SAVE_DELAY_MS = 400;
  * and the tool (note value, dot, accidental). The document is edited locally and saved whole, a
  * moment after the last edit; saving regenerates the library fragment on the backend. Playback
  * uses the notes as they are in the editor, saved or not.
+ *
+ * A score opens in read mode, so a stray key or click changes nothing: every action that edits it
+ * does nothing until edit mode is turned on (`setEditMode`).
  */
 @Injectable({ providedIn: 'root' })
 export class ScoreStore {
@@ -84,6 +96,8 @@ export class ScoreStore {
   readonly doc = signal<ScoreDto | null>(null);
   readonly loading = signal(false);
   readonly selectedNoteId = signal<string | null>(null);
+  /** Whether the open score can be edited. Turned on with `setEditMode`. */
+  readonly editMode = signal(false);
   /**
    * Whether the selected note was chosen by clicking it. Then the palette edits it (choosing another value
    * changes it); a note that was just placed is selected too, but the palette is for the next ones.
@@ -93,7 +107,7 @@ export class ScoreStore {
   /** The note value that is placed next. */
   readonly kind = signal<NoteKind>('quarter');
   readonly dotted = signal(false);
-  /** Staff zoom in pixels per quarter note. */
+  /** Horizontal spacing of the staff, in pixels per quarter note. */
   readonly zoom = signal<number>(DEFAULT_ZOOM);
   /** Value being dragged from the palette (the staff listens for the drop). */
   readonly paletteDrag = signal<PaletteDrag | null>(null);
@@ -105,8 +119,16 @@ export class ScoreStore {
   readonly repeatDrag = signal(false);
   readonly repeatTool = signal(false);
   readonly repeatSelected = signal(false);
-  /** Spelling of the black keys that are placed next (and of the selected note when it changes). */
-  readonly accidental = signal<Accidental | null>(null);
+  /** The voice of the notes placed next (0 or 1). */
+  readonly voice = signal(0);
+  /** A slur was started at the selected note: the next note clicked on the staff ends it. */
+  readonly slurTool = signal(false);
+  /** A hairpin was started at the selected note: the next note clicked on the staff ends it. */
+  readonly hairpinTool = signal<HairpinKind | null>(null);
+  /** A slur or a hairpin waits for its last note. */
+  readonly pendingRange = computed(() => this.slurTool() || this.hairpinTool() !== null);
+  /** Sign of the notes placed next (and of the selected note when it changes); `null` follows the key signature. */
+  readonly accidental = signal<Spelling>(null);
 
   private readonly past = signal<ScoreDto[]>([]);
   private readonly future = signal<ScoreDto[]>([]);
@@ -130,10 +152,27 @@ export class ScoreStore {
     return d ? pageTick(d, msToTicks(this.position(), d.bpm)) : 0;
   });
   readonly selectedNote = computed(() => findNote(this.doc(), this.selectedNoteId()));
-  /** Whether a slur starts at the selected note (the slur key then takes it away). */
+  /** Whether a slur starts at the selected note (the panel then offers to take it away). */
   readonly selectedStartsSlur = computed(() => {
     const id = this.selectedNoteId();
     return !!id && !!this.doc()?.slurs.some((sl) => sl.from === id);
+  });
+  /** The dynamic mark where the selected note starts. */
+  readonly selectedDynamic = computed(() => {
+    const ref = this.selectedNote();
+    return ref ? (this.doc()?.dynamics.find((d) => d.tick === ref.note.tick)?.level ?? null) : null;
+  });
+  /** The hairpin over the selected note (the panel then offers to take it away). */
+  readonly selectedHairpin = computed(() => {
+    const d = this.doc();
+    const ref = this.selectedNote();
+    return d && ref ? hairpinAt(d, ref.note.tick) : null;
+  });
+  /** The chord of the selected note, if it can be arpeggiated. */
+  readonly selectedChord = computed(() => {
+    const d = this.doc();
+    const id = this.selectedNoteId();
+    return d && id ? rollableChord(d, id) : null;
   });
   /** Length of the note that is placed next. */
   readonly toolTicks = computed(() => durationTicks(this.kind(), this.dotted() && canDot(this.kind())));
@@ -173,8 +212,7 @@ export class ScoreStore {
     this.scores.set([]);
     this.selectedId.set(null);
     this.doc.set(null);
-    this.selectedNoteId.set(null);
-    this.clearRepeat();
+    this.setEditMode(false);
     this.clearHistory();
   }
 
@@ -195,8 +233,7 @@ export class ScoreStore {
     await this.flush();
     this.selectedId.set(id);
     this.doc.set(null);
-    this.selectedNoteId.set(null);
-    this.clearRepeat();
+    this.setEditMode(false);
     this.clearHistory();
     if (id) await this.reload();
   }
@@ -255,7 +292,9 @@ export class ScoreStore {
       this.loadRequest++;
       this.selectedId.set(s.id);
       this.doc.set(s);
-      this.selectedNoteId.set(null);
+      this.setEditMode(false);
+      // An empty score has nothing to read: it opens ready to be written.
+      this.editMode.set(true);
       this.clearHistory();
       await this.refreshList();
     } catch (err) {
@@ -315,10 +354,23 @@ export class ScoreStore {
 
   // ---- Editing, history and saving ----
 
+  /** Turns edit mode on or off. Leaving it lets go of what was selected or being dragged. */
+  setEditMode(on: boolean): void {
+    this.editMode.set(on);
+    if (on) return;
+    this.selectedNoteId.set(null);
+    this.editing.set(false);
+    this.accidental.set(null);
+    this.voice.set(0);
+    this.paletteDrag.set(null);
+    this.releaseRange();
+    this.clearRepeat();
+  }
+
   /** Applies an edit (undoable) and schedules the save; the playing score hears it at once. */
   private update(fn: (d: ScoreDto) => ScoreDto | null): boolean {
     const d = this.doc();
-    if (!d) return false;
+    if (!d || !this.editMode()) return false;
     const next = fn(d);
     if (!next || next === d) return false;
     this.past.update((p) => [...p.slice(-(HISTORY_LIMIT - 1)), d]);
@@ -328,6 +380,7 @@ export class ScoreStore {
   }
 
   private commit(next: ScoreDto): void {
+    this.releaseRange(); // any change (an edit, undo, redo) lets go of a slur or a hairpin that was started
     this.doc.set(next);
     this.dirty = true;
     this.scheduleSave();
@@ -340,6 +393,7 @@ export class ScoreStore {
   }
 
   undo(): void {
+    if (!this.editMode()) return;
     const d = this.doc();
     const prev = this.past().at(-1);
     if (!d || !prev) return;
@@ -349,6 +403,7 @@ export class ScoreStore {
   }
 
   redo(): void {
+    if (!this.editMode()) return;
     const d = this.doc();
     const next = this.future().at(-1);
     if (!d || !next) return;
@@ -429,6 +484,7 @@ export class ScoreStore {
   }
 
   setBars(bars: number): void {
+    if (!this.editMode()) return;
     const d = this.doc();
     if (!d) return;
     if (!this.update((doc) => resizeBars(doc, bars))) {
@@ -437,9 +493,15 @@ export class ScoreStore {
   }
 
   setTimeSignature(beats: number, beatUnit: number): void {
+    if (!this.editMode()) return;
     const d = this.doc();
     if (!d || (d.beats === beats && d.beat_unit === beatUnit)) return;
     if (!this.update((doc) => setTimeSignature(doc, beats, beatUnit))) this.toast.warning(this.i18n.t('score.cantChangeMeter'));
+  }
+
+  /** Changes the key signature; the notes keep sounding the same. */
+  setKeySignature(fifths: number): void {
+    this.update((d) => setKeySignature(d, fifths));
   }
 
   // ---- Tool ----
@@ -460,6 +522,7 @@ export class ScoreStore {
    * note's value at once, plain (the dot is a separate choice, so a dotted half note becomes a half note).
    */
   chooseKind(kind: NoteKind): void {
+    if (!this.editMode()) return;
     this.setKind(kind);
     if (this.editedNote()) this.dotted.set(false);
     this.applyToolToSelected();
@@ -467,13 +530,15 @@ export class ScoreStore {
 
   /** Dots or undots: the tool for the next notes and, if a note was selected by clicking it, that note at once. */
   toggleDotted(): void {
+    if (!this.editMode()) return;
     if (!canDot(this.kind())) return;
     this.dotted.update((v) => !v);
     this.applyToolToSelected();
   }
 
-  /** Sharp or flat: for the notes placed next and for the selected note. */
-  toggleAccidental(accidental: Accidental): void {
+  /** Sharp, flat or natural: for the notes placed next and for the selected note. */
+  toggleAccidental(accidental: Accidental | 'natural'): void {
+    if (!this.editMode()) return;
     this.accidental.update((a) => (a === accidental ? null : accidental));
     const id = this.selectedNoteId();
     if (id) this.update((d) => toggleAccidental(d, id, accidental));
@@ -483,7 +548,10 @@ export class ScoreStore {
 
   /** Selects a note (or none) the way a click does: the palette shows its value and edits it. */
   selectNote(id: string | null): void {
+    if (id !== null && !this.editMode()) return;
     if (id !== null) this.repeatSelected.set(false);
+    // Selecting the same note again (it gets the focus back) keeps the slur that was started at it.
+    if (id !== this.selectedNoteId()) this.releaseRange();
     this.selectedNoteId.set(id);
     this.editing.set(id !== null);
     this.syncTool();
@@ -494,31 +562,49 @@ export class ScoreStore {
     return this.editing() ? this.selectedNote() : null;
   }
 
-  /** The value and the dot of the tool become those of the selected note. */
+  /** The value, the dot and the voice of the tool become those of the selected note. */
   private syncTool(): void {
     const ref = this.selectedNote();
+    if (ref) this.voice.set(ref.note.voice);
     const value = ref ? notatedValue(ref.note.duration_ticks) : null;
     if (!value) return;
     this.kind.set(value.kind);
     this.dotted.set(value.dotted);
   }
 
+  /**
+   * Chooses the voice for the notes placed next and, if a note was selected by clicking it, moves that note to
+   * it (if it fits; otherwise the tool goes back and it says so).
+   */
+  setVoice(voice: number): void {
+    if (!this.editMode()) return;
+    this.voice.set(voice);
+    const ref = this.editedNote();
+    if (!ref || ref.note.voice === voice) return;
+    const id = ref.note.id;
+    if (!this.update((d) => moveNote(d, id, { voice }))) this.toast.warning(this.i18n.t('score.noRoom'));
+    this.syncTool();
+  }
+
   /** Whether a note of the current value fits at `tick` on `staff` (where notes start it joins them as a chord). */
   fits(staff: StaffName, tick: number): boolean {
     const d = this.doc();
-    return !!d && canPlace(d, staff, tick, chordDuration(d, staff, tick) ?? this.toolTicks());
+    const voice = this.voice();
+    return !!d && canPlace(d, staff, tick, chordDuration(d, staff, tick, voice) ?? this.toolTicks(), null, null, voice);
   }
 
   /** Puts a note of the current value at `tick`, on the line or space `step` of `staff`. */
   placeNote(staff: StaffName, tick: number, step: number): boolean {
+    if (!this.editMode()) return false;
     const d = this.doc();
-    const pitch = pitchAt(staff, step, this.accidental());
+    const pitch = pitchAt(staff, step, this.accidental(), d?.key_fifths);
     if (!d || !pitch) return false;
     const id = newId();
-    // Where notes already start, the new one joins them as a chord and takes their value.
-    const duration = chordDuration(d, staff, tick) ?? this.toolTicks();
+    // Where notes of the voice already start, the new one joins them as a chord and takes their value.
+    const voice = this.voice();
+    const duration = chordDuration(d, staff, tick, voice) ?? this.toolTicks();
     const placed = this.update((doc) =>
-      place(doc, staff, { id, tick, duration_ticks: duration, key: pitch.key, accidental: pitch.accidental, tie: false }),
+      place(doc, staff, { id, tick, duration_ticks: duration, key: pitch.key, accidental: pitch.accidental, tie: false, arpeggio: false, voice }),
     );
     if (!placed) {
       this.toast.warning(this.i18n.t('score.noRoom'));
@@ -533,9 +619,11 @@ export class ScoreStore {
 
   /** Moves a note to `tick` and `step` of `staff` (either hand). */
   moveTo(id: string, staff: StaffName, tick: number, step: number): boolean {
-    const ref = findNote(this.doc(), id);
-    if (!ref) return false;
-    const pitch = pitchAt(staff, step, ref.note.accidental);
+    if (!this.editMode()) return false;
+    const d = this.doc();
+    const ref = findNote(d, id);
+    if (!d || !ref) return false;
+    const pitch = repitch(d, ref, staff, step);
     if (!pitch) return false;
     const change: NoteMove = { tick, pitch, staff };
     const unchanged = ref.staff === staff && ref.note.tick === tick && ref.note.key === pitch.key;
@@ -570,6 +658,7 @@ export class ScoreStore {
 
   /** Ties the selected note to the next one of the same pitch (adding it if it is not there), or unties it. */
   toggleTieSelected(): void {
+    if (!this.editMode()) return;
     const id = this.selectedNoteId();
     if (!id) return;
     if (!this.update((d) => toggleTie(d, id, newId()))) this.toast.warning(this.i18n.t('score.noRoomTie'));
@@ -580,6 +669,7 @@ export class ScoreStore {
    * start, or takes it away with `null`. A sign put on the staff is selected, like a note that was just placed.
    */
   setRepeatBar(bar: number | null): void {
+    if (!this.editMode()) return;
     this.update((d) => setRepeatBar(d, bar));
     this.repeatTool.set(false);
     this.repeatSelected.set(bar !== null && this.doc()?.repeat_bar === bar);
@@ -588,8 +678,10 @@ export class ScoreStore {
 
   /** Chooses the repeat sign as the thing the next click on the staff puts (or lets it go). */
   toggleRepeatTool(): void {
+    if (!this.editMode()) return;
     this.repeatTool.update((v) => !v);
     if (this.repeatTool()) {
+      this.releaseRange();
       this.selectedNoteId.set(null);
       this.repeatSelected.set(false);
     }
@@ -597,7 +689,9 @@ export class ScoreStore {
 
   /** Selects the sign that is on the staff. */
   selectRepeat(): void {
+    if (!this.editMode()) return;
     if (this.doc()?.repeat_bar == null) return;
+    this.releaseRange();
     this.selectedNoteId.set(null);
     this.repeatTool.set(false);
     this.repeatSelected.set(true);
@@ -615,15 +709,81 @@ export class ScoreStore {
     this.repeatSelected.set(false);
   }
 
-  /** The slur key: slurs the selected note to the next one, or takes away the slur that starts at it. */
-  toggleSlurSelected(): void {
+  /**
+   * The slur button and key: starts a slur at the selected note, which the next note clicked ends (see
+   * `finishSlur`). Pressing it again lets go.
+   */
+  toggleSlurTool(): void {
+    if (!this.editMode() || !this.selectedNoteId()) return;
+    this.slurTool.update((v) => !v);
+    this.hairpinTool.set(null);
+    if (this.slurTool()) this.repeatTool.set(false);
+  }
+
+  /** Lets go of a slur or a hairpin that waits for its last note. */
+  releaseRange(): void {
+    this.slurTool.set(false);
+    this.hairpinTool.set(null);
+  }
+
+  // ---- Dynamics, hairpins and arpeggios ----
+
+  /** Puts a dynamic mark where the selected note starts; the one that is there takes it away. */
+  toggleDynamic(level: DynamicLevel): void {
+    const ref = this.selectedNote();
+    if (ref) this.update((d) => toggleDynamic(d, ref.note.tick, level));
+  }
+
+  /** A hairpin button: starts one at the selected note, which the next note clicked ends. Again lets go. */
+  toggleHairpinTool(kind: HairpinKind): void {
+    if (!this.editMode() || !this.selectedNoteId()) return;
+    this.slurTool.set(false);
+    this.hairpinTool.update((v) => (v === kind ? null : kind));
+    if (this.hairpinTool()) this.repeatTool.set(false);
+  }
+
+  /** Ends the started hairpin at `id`, which may be the note it started at (the hairpin covers just that note). */
+  finishHairpin(id: string): void {
+    const from = this.selectedNoteId();
+    const kind = this.hairpinTool();
+    if (!this.editMode() || !kind || !from) return;
+    if (this.update((d) => toggleHairpin(d, from, id, kind))) this.selectNote(null);
+  }
+
+  /** Takes away the hairpin over the selected note. */
+  removeHairpinFromSelected(): void {
+    const ref = this.selectedNote();
+    if (ref) this.update((d) => removeHairpinAt(d, ref.note.tick));
+  }
+
+  /** Rolls the chord of the selected note, or stops rolling it. */
+  toggleArpeggioSelected(): void {
     const id = this.selectedNoteId();
-    if (!id) return;
-    if (!this.update((d) => toggleSlurFrom(d, id, newId()))) this.toast.warning(this.i18n.t('score.cantSlur'));
+    if (id) this.update((d) => toggleArpeggio(d, id));
+  }
+
+  /**
+   * Ends the started slur at `id` (or takes away the one that already joins both notes). The selection is let
+   * go, so choosing a value for the notes that go in between does not change the first one. Clicking the first
+   * note again lets go of the slur; a note it cannot reach says so and keeps waiting.
+   */
+  finishSlur(id: string): void {
+    const from = this.selectedNoteId();
+    if (!this.editMode() || !this.slurTool() || !from) return;
+    if (id === from) this.slurTool.set(false);
+    else if (this.update((d) => toggleSlur(d, from, id, newId()))) this.selectNote(null);
+    else this.toast.warning(this.i18n.t('score.cantSlurHand'));
+  }
+
+  /** Takes away the shortest slur that starts at the selected note. */
+  removeSlurFromSelected(): void {
+    const id = this.selectedNoteId();
+    if (id) this.update((d) => removeSlurFrom(d, id));
   }
 
   /** Shift+click: slurs the selected note to `id` (a note of the same hand), or takes that slur away. */
   slurSelectedTo(id: string): void {
+    if (!this.editMode()) return;
     const from = this.selectedNoteId();
     if (!from || from === id) return;
     if (!this.update((d) => toggleSlur(d, from, id, newId()))) this.toast.warning(this.i18n.t('score.cantSlurHand'));
@@ -631,6 +791,7 @@ export class ScoreStore {
 
   /** Makes the first bar shorter (an anacrusis) or whole again (0 ticks). */
   setPickup(ticks: number): void {
+    if (!this.editMode()) return;
     const d = this.doc();
     if (!d || d.pickup_ticks === ticks) return;
     if (!this.update((doc) => setPickup(doc, ticks))) this.toast.warning(this.i18n.t('score.cantChangePickup'));

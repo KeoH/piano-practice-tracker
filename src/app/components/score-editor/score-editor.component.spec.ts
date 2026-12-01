@@ -6,6 +6,7 @@ import { I18nService } from '../../core/i18n/i18n.service';
 import type { ScoreDto } from '../../core/models';
 import { newScore } from '../../core/score';
 import { ScoreStore } from '../../core/score.store';
+import { UiPrefsStore } from '../../core/ui-prefs.store';
 import { ScoreEditorComponent } from './score-editor.component';
 import { ScoreListComponent } from '../score-list/score-list.component';
 
@@ -18,7 +19,7 @@ describe('ScoreEditorComponent', () => {
   let el: HTMLElement;
   const button = (label: string) => [...el.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.getAttribute('aria-label') === label)!;
 
-  async function open(doc: ScoreDto | null = score()) {
+  async function open(doc: ScoreDto | null = score(), edit = true) {
     mock.set('getScores', () => Promise.resolve(doc ? [{ id: doc.id, title: doc.title, bpm: doc.bpm, beats: 4, beat_unit: 4, bars: doc.bars, note_count: 0, duration_ms: 0, fragment_id: null, piece_id: null, updated_at: '' }] : []));
     mock.set('getScore', () => Promise.resolve(doc!));
     fixture = TestBed.createComponent(ScoreEditorComponent);
@@ -26,10 +27,12 @@ describe('ScoreEditorComponent', () => {
     fixture.detectChanges();
     await fixture.whenStable();
     await flush(20);
+    if (edit && doc) store.setEditMode(true);
     fixture.detectChanges();
   }
 
   beforeEach(() => {
+    localStorage.clear();
     mock = mockApi({ saveScore: (d: ScoreDto) => Promise.resolve(d), createScore: () => Promise.resolve(score()), deleteScore: () => Promise.resolve(), getScores: () => Promise.resolve([]) });
     TestBed.configureTestingModule({ providers: [mock.provider] });
     TestBed.inject(I18nService).setLang('en');
@@ -37,16 +40,55 @@ describe('ScoreEditorComponent', () => {
   });
 
   it('opens the latest score and shows its title and summary', async () => {
-    await open(score({ treble: [{ id: 'a', tick: 0, duration_ticks: 480, key: 60, accidental: null, tie: false }] }));
+    await open(score({ treble: [{ id: 'a', tick: 0, duration_ticks: 480, key: 60, accidental: null, tie: false, arpeggio: false, voice: 0 }] }));
     expect((el.querySelector('#score-title') as HTMLInputElement).value).toBe('Étude');
     expect(el.textContent).toContain('4 bars');
     expect(el.textContent).toContain('1 note');
     expect(el.querySelector('app-score-staff svg')).not.toBeNull();
   });
 
+  describe('read mode', () => {
+    const withNote = () => score({ treble: [{ id: 'a', tick: 0, duration_ticks: 480, key: 72, accidental: null, tie: false, arpeggio: false, voice: 0 }] });
+    const byText = (text: string) => [...el.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent!.trim() === text)!;
+    const editing = ['Half note', 'Dotted note (.)', 'Sharp (#)', 'Flat (b)', 'Repeat sign', 'Tie to the next note (T)', 'Slur (L)', 'Add a bar', 'Remove a bar', 'Undo', 'Redo'];
+
+    it('is how a score opens: nothing that edits it can be used', async () => {
+      await open(withNote(), false);
+      for (const label of editing) expect(button(label).disabled, label).toBe(true);
+      for (const id of ['#score-bpm', '#score-meter', '#score-pickup']) expect((el.querySelector(id) as HTMLInputElement).disabled, id).toBe(true);
+      expect((el.querySelector('#score-title') as HTMLInputElement).readOnly).toBe(true);
+      button('Half note').dispatchEvent(new MouseEvent('pointerdown', { button: 0, bubbles: true }));
+      button('Repeat sign').dispatchEvent(new MouseEvent('pointerdown', { button: 0, bubbles: true }));
+      expect(store.paletteDrag()).toBeNull();
+      expect(store.repeatDrag()).toBe(false);
+      expect(el.textContent).toContain('Read mode');
+      for (const label of ['Play', 'Stop', 'Zoom in', 'Delete score']) expect(button(label).disabled, label).toBe(false);
+      for (const text of ['Export WAV', 'Export PDF']) expect(byText(text).disabled, text).toBe(false);
+    });
+
+    it('is left with Edit, and comes back with Done editing', async () => {
+      await open(withNote(), false);
+      byText('Edit').click();
+      fixture.detectChanges();
+      expect(store.editMode()).toBe(true);
+      expect(button('Half note').disabled).toBe(false);
+      expect((el.querySelector('#score-bpm') as HTMLInputElement).disabled).toBe(false);
+      byText('Done editing').click();
+      fixture.detectChanges();
+      expect(store.editMode()).toBe(false);
+      expect(button('Half note').disabled).toBe(true);
+    });
+
+    it('is back after leaving the view', async () => {
+      await open(withNote());
+      fixture.destroy();
+      expect(store.editMode()).toBe(false);
+    });
+  });
+
   describe('PDF export', () => {
     const pdfButton = () => [...el.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes('Export PDF'))!;
-    const withNote = () => score({ treble: [{ id: 'a', tick: 0, duration_ticks: 480, key: 72, accidental: null, tie: false }] });
+    const withNote = () => score({ treble: [{ id: 'a', tick: 0, duration_ticks: 480, key: 72, accidental: null, tie: false, arpeggio: false, voice: 0 }] });
 
     it('is disabled while the score is empty', async () => {
       await open(score());
@@ -65,6 +107,29 @@ describe('ScoreEditorComponent', () => {
       expect(mock.argsOf('pickSavePath')?.[1]).toBe('Étude.pdf');
       expect(mock.argsOf('exportScorePdf')?.[0]).toBe('/out/Étude.pdf');
     }, 15_000);
+  });
+
+  describe('WAV export', () => {
+    const wavButton = () => [...el.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes('Export WAV'))!;
+
+    it('is disabled while the score is empty', async () => {
+      await open(score());
+      expect(wavButton().disabled).toBe(true);
+    });
+
+    it('asks where to save a WAV named after the score and sends the score as it is in the editor', async () => {
+      mock.set('pickWavSavePath', (_t: string, name: string) => Promise.resolve(`/out/${name}`));
+      mock.set('exportScoreAudio', (_s: ScoreDto, dest: string) => Promise.resolve(dest));
+      await open(score({ treble: [{ id: 'a', tick: 0, duration_ticks: 480, key: 72, accidental: null, tie: false, arpeggio: false, voice: 0 }] }));
+      store.setBpm(120); // not saved yet
+      fixture.detectChanges();
+      wavButton().click();
+      await flush(20);
+      expect(mock.argsOf('pickWavSavePath')?.[1]).toBe('Étude.wav');
+      const [sent, dest] = mock.argsOf('exportScoreAudio') as [ScoreDto, string];
+      expect(sent.bpm).toBe(120);
+      expect(dest).toBe('/out/Étude.wav');
+    });
   });
 
   it('offers to create the first score when there are none', async () => {
@@ -117,10 +182,12 @@ describe('ScoreEditorComponent', () => {
     await open();
     const aside = el.querySelector('aside')!;
     expect(aside.classList.contains('sticky')).toBe(true);
+    // jsdom has no layout: this class is what keeps a short window from pushing sections into a clipped second column.
+    expect(aside.classList.contains('lg:flex-nowrap')).toBe(true);
     const inside = (label: string) => !!aside.querySelector(`button[aria-label="${label}"]`);
     for (const label of [
-      'Play', 'Stop', 'Quarter note', 'Dotted note (.)', 'Sharp (#)', 'Flat (b)', 'Tie to the next note (T)', 'Slur to the next note (L)', 'Repeat sign',
-      'Add a bar', 'Remove a bar', 'Zoom in', 'Zoom out',
+      'Play', 'Stop', 'Quarter note', 'Dotted note (.)', 'Sharp (#)', 'Flat (b)', 'Tie to the next note (T)', 'Slur (L)', 'Repeat sign',
+      'Add a bar', 'Remove a bar', 'Zoom in', 'Zoom out', 'Notes closer together', 'Notes further apart',
     ]) {
       expect(inside(label), label).toBe(true);
     }
@@ -170,19 +237,25 @@ describe('ScoreEditorComponent', () => {
     expect(el.querySelector('aside')!.textContent).toContain('After the pickup');
   });
 
-  it('slurs the selected note to the next one with the slur button, which is off without a note', async () => {
+  it('starts a slur with the slur button, which is off without a note, and removes it from the panel', async () => {
     await open();
-    expect(button('Slur to the next note (L)').disabled).toBe(true);
+    expect(button('Slur (L)').disabled).toBe(true);
     store.placeNote('treble', 0, 0);
     store.placeNote('treble', 480, 1);
-    store.selectNote(store.doc()!.treble[0].id);
+    const [a, b] = store.doc()!.treble.map((n) => n.id);
+    store.selectNote(a);
     fixture.detectChanges();
-    expect(button('Slur to the next note (L)').getAttribute('aria-pressed')).toBe('false');
-    button('Slur to the next note (L)').click();
+    expect(button('Slur (L)').getAttribute('aria-pressed')).toBe('false');
+    button('Slur (L)').click();
     fixture.detectChanges();
-    expect(store.doc()!.slurs).toHaveLength(1);
-    expect(button('Slur to the next note (L)').getAttribute('aria-pressed')).toBe('true');
-    button('Slur to the next note (L)').click();
+    expect(button('Slur (L)').getAttribute('aria-pressed')).toBe('true');
+    expect(el.textContent).toContain('Click the last note of the slur');
+    expect(store.doc()!.slurs).toEqual([]);
+    store.finishSlur(b);
+    store.selectNote(a);
+    fixture.detectChanges();
+    expect(button('Slur (L)').getAttribute('aria-pressed')).toBe('false');
+    [...el.querySelectorAll('button')].find((x) => x.textContent!.includes('Remove the slur'))!.click();
     expect(store.doc()!.slurs).toEqual([]);
   });
 
@@ -196,7 +269,7 @@ describe('ScoreEditorComponent', () => {
   });
 
   it('shows the selected note with actions, and the hint otherwise', async () => {
-    await open(score({ treble: [{ id: 'a', tick: 0, duration_ticks: 480, key: 64, accidental: null, tie: false }] }));
+    await open(score({ treble: [{ id: 'a', tick: 0, duration_ticks: 480, key: 64, accidental: null, tie: false, arpeggio: false, voice: 0 }] }));
     expect(el.textContent).toContain('Drag a value onto the staff');
     store.selectNote('a');
     fixture.detectChanges();
@@ -231,7 +304,7 @@ describe('ScoreEditorComponent', () => {
 
   it('turns the saved score into a challenge and opens it', async () => {
     mock.set('createMelodyFromFragment', () => Promise.resolve({ id: 'm1', title: 'Étude' } as never));
-    await open(score({ fragment_id: 'frag1', treble: [{ id: 'a', tick: 0, duration_ticks: 480, key: 64, accidental: null, tie: false }] }));
+    await open(score({ fragment_id: 'frag1', treble: [{ id: 'a', tick: 0, duration_ticks: 480, key: 64, accidental: null, tie: false, arpeggio: false, voice: 0 }] }));
     const useIt = [...el.querySelectorAll('button')].find((b) => b.textContent?.includes('Use as a challenge'))!;
     expect(useIt.disabled).toBe(false);
     useIt.click();
@@ -258,16 +331,43 @@ describe('ScoreEditorComponent', () => {
     expect(store.doc()!.title).toBe('Prelude');
   });
 
-  it('zooms the staff in and out within its limits', async () => {
-    await open();
-    for (let i = 0; i < 8; i++) {
+  it('zooms the whole score within its limits, also in read mode, and goes back to 100%', async () => {
+    await open(score(), false);
+    const prefs = TestBed.inject(UiPrefsStore);
+    const reset = () => [...el.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.getAttribute('aria-label')?.includes('back to 100%'))!;
+    const height = () => +el.querySelector('app-score-staff svg')!.getAttribute('height')!;
+    const natural = height();
+    expect(reset().textContent!.trim()).toBe('100%');
+    for (let i = 0; i < 12; i++) {
       button('Zoom in').click();
       fixture.detectChanges();
     }
-    expect(store.zoom()).toBe(128);
+    expect(prefs.scoreScale()).toBe(2);
+    expect(reset().textContent!.trim()).toBe('200%');
+    expect(height()).toBe(natural * 2);
     expect(button('Zoom in').disabled).toBe(true);
-    for (let i = 0; i < 8; i++) {
+    for (let i = 0; i < 12; i++) {
       button('Zoom out').click();
+      fixture.detectChanges();
+    }
+    expect(prefs.scoreScale()).toBe(0.6);
+    expect(button('Zoom out').disabled).toBe(true);
+    reset().click();
+    fixture.detectChanges();
+    expect(prefs.scoreScale()).toBe(1);
+    expect(height()).toBe(natural);
+  });
+
+  it('spreads the notes or brings them together within its limits', async () => {
+    await open();
+    for (let i = 0; i < 8; i++) {
+      button('Notes further apart').click();
+      fixture.detectChanges();
+    }
+    expect(store.zoom()).toBe(128);
+    expect(button('Notes further apart').disabled).toBe(true);
+    for (let i = 0; i < 8; i++) {
+      button('Notes closer together').click();
       fixture.detectChanges();
     }
     expect(store.zoom()).toBe(48);

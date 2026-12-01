@@ -1,5 +1,5 @@
 import type { NoteDto, NoteStatus, ScoreDto } from './models';
-import { STAFF_NAMES, msToTicks, pageTick, repeatTick, staffNotes, ticksToMs, tieLinks, tieTarget } from './score';
+import { STAFF_NAMES, arpeggioOffsets, msToTicks, pageTick, repeatTick, staffNotes, ticksToMs, tieLinks, tieTarget } from './score';
 
 /*
  * A challenge made from a score shows its notation instead of the piano roll. The melody's notes come
@@ -7,7 +7,10 @@ import { STAFF_NAMES, msToTicks, pageTick, repeatTick, staffNotes, ticksToMs, ti
  * notes of the score each of them is, and turns moments of the attempt into places on the staff.
  */
 
-/** A note that is played: a tie chain is one event, and a repeat plays the bars before its sign twice. */
+/**
+ * A note that is played: a tie chain is one event, two notes of one key that start together (two voices, or the
+ * two hands) are one, and a repeat plays the bars before its sign twice.
+ */
 export interface ScoreEvent {
   /** The notes of the score it comes from: the whole tie chain. */
   ids: string[];
@@ -26,6 +29,7 @@ export function scoreEvents(s: ScoreDto): ScoreEvent[] {
   for (const staff of STAFF_NAMES) {
     const notes = staffNotes(s, staff);
     const continued = new Set(tieLinks(notes).map((t) => t.to.id));
+    const late = arpeggioOffsets(notes);
     for (const n of notes) {
       if (continued.has(n.id)) continue;
       const ids = [n.id];
@@ -36,10 +40,18 @@ export function scoreEvents(s: ScoreDto): ScoreEvent[] {
         cur = next;
       }
       const starts = at === null ? [n.tick] : n.tick < at ? [n.tick, n.tick + at] : [n.tick + at];
-      for (const tick of starts) out.push({ ids, key: n.key, startMs: ticksToMs(tick, s.bpm) });
+      const offset = late.get(n.id) ?? 0;
+      for (const tick of starts.map((t) => t + offset)) out.push({ ids, key: n.key, startMs: ticksToMs(tick, s.bpm) });
     }
   }
-  return out.sort((a, b) => a.startMs - b.startMs || a.key - b.key);
+  out.sort((a, b) => a.startMs - b.startMs || a.key - b.key);
+  const merged: ScoreEvent[] = [];
+  for (const e of out) {
+    const last = merged[merged.length - 1];
+    if (last && last.key === e.key && last.startMs === e.startMs) merged[merged.length - 1] = { ...last, ids: [...last.ids, ...e.ids] };
+    else merged.push(e);
+  }
+  return merged;
 }
 
 /** How a score lines up with a melody's notes. */

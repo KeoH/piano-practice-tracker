@@ -1,8 +1,9 @@
 //! Scores written on a grand staff: validation, length and the MIDI they turn into.
 //!
 //! A score is notation (`ScoreDto`: ticks at 480 per quarter note, two staves of notes, rests are
-//! the gaps); its `.mid` is derived output. A staff has one rhythm: notes never overlap, except a
-//! chord (notes that start together, last the same and have different keys). A note never crosses a bar
+//! the gaps); its `.mid` is derived output. A staff has up to two voices, each with its own rhythm: the
+//! notes of a voice never overlap, except a chord (notes that start together, last the same and have
+//! different keys). A note never crosses a bar
 //! line, but it can be tied to the note of the same key that starts where it ends, and the two sound as
 //! one. The first bar can be a shorter pickup (anacrusis): it is the end of a bar, so beats keep their place.
 //! A bar can end with a repeat sign (`repeat_bar`): after it the score goes back to the start and is played
@@ -14,7 +15,7 @@
 use std::path::Path;
 
 use crate::midi_slicer::{write_smf_with_end, TimedMidiEvent};
-use crate::models::{ScoreDto, ScoreNoteDto, ScoreSlurDto, ScoreSummaryDto};
+use crate::models::{ScoreDto, ScoreNoteDto, ScoreSummaryDto};
 
 pub const TICKS_PER_QUARTER: u32 = 480;
 pub const TICKS_PER_WHOLE: u32 = TICKS_PER_QUARTER * 4;
@@ -26,10 +27,19 @@ pub const MIN_BPM: u32 = 30;
 pub const MAX_BPM: u32 = 240;
 pub const DEFAULT_BPM: u32 = 90;
 pub const DEFAULT_BARS: u32 = 4;
+/// Most sharps or flats of a key signature (with six, a white key would be spelled C♭ or E♯).
+pub const MAX_KEY_FIFTHS: u8 = 5;
 /// Note values a score can hold: whole, dotted half, half, dotted quarter, quarter, dotted eighth,
 /// eighth, dotted sixteenth and sixteenth.
 const NOTATED_TICKS: [u32; 9] = [1920, 1440, 960, 720, 480, 360, 240, 180, 120];
+/// Velocity of a score without dynamic marks (a mezzo forte), and of the single note preview.
 const VELOCITY: u8 = 80;
+/// What a hairpin changes the velocity by when no mark says where it goes: one dynamic level.
+const LEVEL_STEP: i32 = 16;
+/// Ticks between one note of a rolled chord and the next (a 64th note), when the chord is long enough.
+const ARPEGGIO_STEP: u32 = 30;
+/// Voices of a staff.
+const VOICES: u8 = 2;
 const CHANNEL: u8 = 0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,6 +52,7 @@ pub enum Staff {
 pub enum IssueCode {
     Bpm,
     TimeSignature,
+    KeySignature,
     Bars,
     Pickup,
     DuplicateId,
@@ -54,6 +65,9 @@ pub enum IssueCode {
     Tie,
     Repeat,
     Slur,
+    Dynamic,
+    Hairpin,
+    Voice,
 }
 
 impl IssueCode {
@@ -62,6 +76,7 @@ impl IssueCode {
         match self {
             IssueCode::Bpm => "backend.scores.issue.bpm",
             IssueCode::TimeSignature => "backend.scores.issue.timeSignature",
+            IssueCode::KeySignature => "backend.scores.issue.keySignature",
             IssueCode::Bars => "backend.scores.issue.bars",
             IssueCode::Pickup => "backend.scores.issue.pickup",
             IssueCode::DuplicateId => "backend.scores.issue.duplicateId",
@@ -74,6 +89,9 @@ impl IssueCode {
             IssueCode::Tie => "backend.scores.issue.tie",
             IssueCode::Repeat => "backend.scores.issue.repeat",
             IssueCode::Slur => "backend.scores.issue.slur",
+            IssueCode::Dynamic => "backend.scores.issue.dynamic",
+            IssueCode::Hairpin => "backend.scores.issue.hairpin",
+            IssueCode::Voice => "backend.scores.issue.voice",
         }
     }
 }
@@ -168,11 +186,11 @@ fn bar_of(score: &ScoreDto, tick: u32) -> u32 {
     (tick + missing_ticks(score)) / bar_ticks(score).max(1)
 }
 
-/// The note a tied note is tied to: same key, starting where it ends.
+/// The note a tied note is tied to: same key and voice, starting where it ends.
 fn tie_target(notes: &[&ScoreNoteDto], i: usize) -> Option<usize> {
     let n = notes[i];
     let end = n.tick.saturating_add(n.duration_ticks);
-    notes.iter().position(|m| !std::ptr::eq(*m, n) && m.key == n.key && m.tick == end)
+    notes.iter().position(|m| !std::ptr::eq(*m, n) && m.voice == n.voice && m.key == n.key && m.tick == end)
 }
 
 /// Microseconds from the start of the score at `bpm`.
@@ -214,12 +232,15 @@ pub fn new_score(id: String, title: String, now: String) -> ScoreDto {
         bpm: DEFAULT_BPM,
         beats: 4,
         beat_unit: 4,
+        key_fifths: 0,
         bars: DEFAULT_BARS,
         pickup_ticks: 0,
         repeat_bar: None,
         treble: Vec::new(),
         bass: Vec::new(),
         slurs: Vec::new(),
+        dynamics: Vec::new(),
+        hairpins: Vec::new(),
         fragment_id: None,
         created_at: now.clone(),
         updated_at: now,
@@ -271,6 +292,100 @@ fn slur_issues(score: &ScoreDto, out: &mut Vec<Issue>) {
     }
 }
 
+/// Velocity of each dynamic level.
+fn level_velocity(level: &str) -> Option<u8> {
+    match level {
+        "pp" => Some(33),
+        "p" => Some(49),
+        "mp" => Some(64),
+        "mf" => Some(VELOCITY),
+        "f" => Some(96),
+        "ff" => Some(112),
+        _ => None,
+    }
+}
+
+/// Marks outside the score, unknown levels, two marks on one tick, and hairpins that are empty, unknown or overlap.
+fn mark_issues(score: &ScoreDto, total: u32, out: &mut Vec<Issue>) {
+    let mut ticks = std::collections::HashSet::new();
+    for d in &score.dynamics {
+        let repeated = !ticks.insert(d.tick);
+        if level_velocity(&d.level).is_none() || d.tick >= total || repeated {
+            out.push(issue(IssueCode::Dynamic));
+        }
+    }
+    let mut sorted: Vec<_> = score.hairpins.iter().collect();
+    sorted.sort_by_key(|h| h.from);
+    let mut end = 0;
+    for h in sorted {
+        let known = matches!(h.kind.as_str(), "crescendo" | "diminuendo");
+        if !known || h.from < end || h.to <= h.from || h.to > total {
+            out.push(issue(IssueCode::Hairpin));
+        }
+        end = end.max(h.to);
+    }
+}
+
+/// The velocity of a note that starts at `tick` of the page. A mark sets the level from where it is. A hairpin
+/// moves it evenly to the mark at its end (or, with none that agrees with it, one level up or down) and the level
+/// stays there; a mark inside a hairpin cuts it short.
+fn velocity_at(score: &ScoreDto, tick: u32) -> u8 {
+    let mut marks: Vec<(u32, i32)> =
+        score.dynamics.iter().filter_map(|d| level_velocity(&d.level).map(|v| (d.tick, i32::from(v)))).collect();
+    marks.sort_by_key(|m| m.0);
+    let mut hairpins: Vec<_> = score.hairpins.iter().collect();
+    hairpins.sort_by_key(|h| h.from);
+    let mut level = i32::from(VELOCITY);
+    let mut next_mark = 0;
+    for h in hairpins {
+        if h.from > tick {
+            break;
+        }
+        while next_mark < marks.len() && marks[next_mark].0 <= h.from {
+            level = marks[next_mark].1;
+            next_mark += 1;
+        }
+        let end = marks.iter().map(|m| m.0).find(|t| *t > h.from && *t < h.to).unwrap_or(h.to);
+        let up = h.kind == "crescendo";
+        let target = marks
+            .iter()
+            .find(|m| m.0 == end)
+            .map(|m| m.1)
+            .filter(|v| if up { *v > level } else { *v < level })
+            .unwrap_or_else(|| (level + if up { LEVEL_STEP } else { -LEVEL_STEP }).clamp(17, 127));
+        if tick < end {
+            let moved = (target - level) * (tick - h.from) as i32 / (end - h.from).max(1) as i32;
+            return (level + moved) as u8;
+        }
+        level = target;
+    }
+    while next_mark < marks.len() && marks[next_mark].0 <= tick {
+        level = marks[next_mark].1;
+        next_mark += 1;
+    }
+    level as u8
+}
+
+/// How many ticks late each note of the rolled chords of a staff starts (by position in `notes`): the lowest on
+/// time and each one above it a step later, the whole roll taking at most half the chord. Mirrors
+/// `arpeggioOffsets` in `core/score.ts`.
+fn arpeggio_offsets(notes: &[&ScoreNoteDto]) -> Vec<u32> {
+    let mut out = vec![0; notes.len()];
+    for (i, n) in notes.iter().enumerate() {
+        let mates: Vec<&&ScoreNoteDto> = notes
+            .iter()
+            .filter(|m| m.voice == n.voice && m.tick == n.tick && m.duration_ticks == n.duration_ticks)
+            .collect();
+        if mates.len() < 2 || !mates.iter().any(|m| m.arpeggio) {
+            continue;
+        }
+        let step = ARPEGGIO_STEP.min(n.duration_ticks / 2 / (mates.len() as u32 - 1));
+        let below = mates.iter().filter(|m| m.key < n.key).count() as u32;
+        out[i] = below * step;
+    }
+    out
+}
+
 /// Reads a score stored as JSON (a melody's frozen copy). Copies made when the repeat sign could only close
 /// the score say `"repeat": true`: the sign is then on the last bar.
 pub fn from_stored_json(json: &str) -> Result<ScoreDto, String> {
@@ -291,6 +406,9 @@ pub fn issues(score: &ScoreDto) -> Vec<Issue> {
     if !(MIN_BPM..=MAX_BPM).contains(&score.bpm) {
         out.push(issue(IssueCode::Bpm));
     }
+    if score.key_fifths.unsigned_abs() > MAX_KEY_FIFTHS {
+        out.push(issue(IssueCode::KeySignature));
+    }
     if !is_time_signature(score.beats, score.beat_unit) {
         out.push(issue(IssueCode::TimeSignature));
         return out;
@@ -306,14 +424,24 @@ pub fn issues(score: &ScoreDto) -> Vec<Issue> {
     let mut ids = std::collections::HashSet::new();
     for (staff, notes) in [(Staff::Treble, &score.treble), (Staff::Bass, &score.bass)] {
         let mut sorted: Vec<&ScoreNoteDto> = notes.iter().collect();
-        sorted.sort_by_key(|n| (n.tick, n.key));
+        // Voice by voice: each one has a rhythm of its own.
+        sorted.sort_by_key(|n| (n.voice, n.tick, n.key));
+        let mut voice = None;
         let mut prev_end = 0u32;
         // The notes that started the current rhythm: a note that overlaps it must be a chord mate.
         let mut group: (u32, u32, Vec<u8>) = (u32::MAX, 0, Vec::new());
         for (i, n) in sorted.iter().enumerate() {
+            if voice != Some(n.voice) {
+                voice = Some(n.voice);
+                prev_end = 0;
+                group = (u32::MAX, 0, Vec::new());
+            }
             let at = |code| Issue { code, staff: Some(staff), note_id: Some(n.id.clone()) };
             if !ids.insert(n.id.clone()) {
                 out.push(at(IssueCode::DuplicateId));
+            }
+            if n.voice >= VOICES {
+                out.push(at(IssueCode::Voice));
             }
             if !(MIN_KEY..=MAX_KEY).contains(&n.key) {
                 out.push(at(IssueCode::Key));
@@ -348,6 +476,7 @@ pub fn issues(score: &ScoreDto) -> Vec<Issue> {
         out.push(issue(IssueCode::Repeat));
     }
     slur_issues(score, &mut out);
+    mark_issues(score, total, &mut out);
     out
 }
 
@@ -368,15 +497,42 @@ fn priority(bytes: &[u8]) -> u8 {
     }
 }
 
+/// A key cannot sound twice at once on one channel (two voices, or the two hands, writing the same note):
+/// notes that start together become one, as long as the longest, and a key struck again while it is held is
+/// released there and held on as long as the longer of the two. `scoreEvents` in `core/challenge-score.ts`
+/// counts the notes the same way.
+fn merge_same_key(mut notes: Vec<(u32, u32, u8, u8)>) -> Vec<(u32, u32, u8, u8)> {
+    let mut by_key: Vec<usize> = (0..notes.len()).collect();
+    by_key.sort_by_key(|&i| (notes[i].2, notes[i].0));
+    let mut gone = vec![false; notes.len()];
+    let mut held: Option<usize> = None;
+    for i in by_key {
+        if let Some(h) = held.filter(|&h| notes[h].2 == notes[i].2 && notes[i].0 < notes[h].1) {
+            if notes[h].0 == notes[i].0 {
+                notes[h].1 = notes[h].1.max(notes[i].1);
+                notes[h].3 = notes[h].3.max(notes[i].3);
+                gone[i] = true;
+                continue;
+            }
+            notes[i].1 = notes[i].1.max(notes[h].1);
+            notes[h].1 = notes[i].0;
+        }
+        held = Some(i);
+    }
+    // The order they came in is kept: it is the order of the events of one instant.
+    notes.into_iter().zip(gone).filter_map(|(n, gone)| (!gone).then_some(n)).collect()
+}
+
 /// The MIDI events of both hands on one channel, sorted by time (note-offs first), and the length of
 /// what is played in µs. Notes sound for their whole value and a chain of tied notes sounds as one note.
 /// With a repeat sign the performance is the notes that start before it (cut at the sign) followed by the
 /// whole score again, so a bar after the sign is played once and the ones before it twice.
 pub fn build_events(score: &ScoreDto) -> (Vec<TimedMidiEvent>, u64) {
-    // Every sounding note as (start, end, key) in ticks.
-    let mut sounding: Vec<(u32, u32, u8)> = Vec::with_capacity(score.treble.len() + score.bass.len());
+    // Every sounding note as (start, end, key, velocity) in ticks. A rolled note starts a little late.
+    let mut sounding: Vec<(u32, u32, u8, u8)> = Vec::with_capacity(score.treble.len() + score.bass.len());
     for notes in [&score.treble, &score.bass] {
         let refs: Vec<&ScoreNoteDto> = notes.iter().collect();
+        let late = arpeggio_offsets(&refs);
         let mut continued = vec![false; refs.len()];
         for i in 0..refs.len() {
             if refs[i].tie {
@@ -396,24 +552,24 @@ pub fn build_events(score: &ScoreDto) -> (Vec<TimedMidiEvent>, u64) {
                 end = refs[next].tick + refs[next].duration_ticks;
                 cur = next;
             }
-            sounding.push((n.tick, end, n.key));
+            sounding.push((n.tick + late[i], end, n.key, velocity_at(score, n.tick)));
         }
     }
     let mut events: Vec<TimedMidiEvent> = Vec::with_capacity(sounding.len() * 4);
-    let mut push = |start: u32, end: u32, key: u8| {
-        events.push(TimedMidiEvent::new(ticks_to_us(start, score.bpm), vec![0x90 | CHANNEL, key, VELOCITY]));
+    let mut push = |start: u32, end: u32, key: u8, velocity: u8| {
+        events.push(TimedMidiEvent::new(ticks_to_us(start, score.bpm), vec![0x90 | CHANNEL, key, velocity]));
         events.push(TimedMidiEvent::new(ticks_to_us(end, score.bpm), vec![0x80 | CHANNEL, key, 0]));
     };
     let repeat_at = repeat_tick(score);
-    for &(start, end, key) in &sounding {
+    for &(start, end, key, velocity) in &merge_same_key(sounding) {
         match repeat_at {
             Some(r) => {
                 if start < r {
-                    push(start, end.min(r), key);
+                    push(start, end.min(r), key, velocity);
                 }
-                push(start + r, end + r, key);
+                push(start + r, end + r, key, velocity);
             }
-            None => push(start, end, key),
+            None => push(start, end, key, velocity),
         }
     }
     events.sort_by_key(|e| (e.time_us, priority(&e.bytes)));
@@ -430,12 +586,14 @@ pub fn write_midi(score: &ScoreDto, path: &Path) -> Result<u64, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::{ScoreDynamicDto, ScoreHairpinDto};
+    use crate::models::ScoreSlurDto;
     use crate::midi_slicer::read_timed_events;
 
     const Q: u32 = 480;
 
     fn note(id: &str, tick: u32, duration: u32, key: u8) -> ScoreNoteDto {
-        ScoreNoteDto { id: id.into(), tick, duration_ticks: duration, key, accidental: None, tie: false }
+        ScoreNoteDto { id: id.into(), tick, duration_ticks: duration, key, accidental: None, tie: false, arpeggio: false, voice: 0 }
     }
 
     fn tied(mut n: ScoreNoteDto) -> ScoreNoteDto {
@@ -833,5 +991,156 @@ mod tests {
         let s = score(vec![note("a", 0, Q, 60)], vec![note("b", 0, Q, 36)]);
         let sum = summary(&s);
         assert_eq!((sum.note_count, sum.duration_ms, sum.bars), (2, 4_000, 2));
+    }
+
+    /// The note-ons as (tick at 120 BPM, key, velocity).
+    fn attacks(s: &ScoreDto) -> Vec<(u32, u8, u8)> {
+        let (events, _) = build_events(s);
+        events
+            .iter()
+            .filter(|e| e.bytes[0] & 0xF0 == 0x90)
+            .map(|e| (((e.time_us * 120 + 62_500) / 125_000) as u32, e.bytes[1], e.bytes[2]))
+            .collect()
+    }
+
+    fn quarters(count: u32) -> Vec<ScoreNoteDto> {
+        (0..count).map(|i| note(&format!("q{i}"), i * 480, 480, [60, 62, 64, 65, 67, 69][i as usize])).collect()
+    }
+
+    fn mark(tick: u32, level: &str) -> ScoreDynamicDto {
+        ScoreDynamicDto { tick, level: level.into() }
+    }
+
+    fn hairpin(from: u32, to: u32, kind: &str) -> ScoreHairpinDto {
+        ScoreHairpinDto { from, to, kind: kind.into() }
+    }
+
+    fn velocities(s: &ScoreDto) -> Vec<u8> {
+        attacks(s).iter().map(|a| a.2).collect()
+    }
+
+    #[test]
+    fn dynamic_marks_set_the_velocity_of_both_hands() {
+        let mut s = score(quarters(4), vec![note("low", 960, 480, 40)]);
+        assert!(velocities(&s).iter().all(|v| *v == 80), "unmarked scores sound as before");
+        s.dynamics = vec![mark(960, "ff"), mark(0, "p")];
+        assert_eq!(velocities(&s), vec![49, 49, 112, 112, 112]);
+    }
+
+    #[test]
+    fn a_hairpin_moves_the_level_to_the_mark_at_its_end_and_leaves_it_there() {
+        let mut s = score(quarters(6), vec![]);
+        s.dynamics = vec![mark(0, "mp"), mark(1920, "f")];
+        s.hairpins = vec![hairpin(0, 1920, "crescendo")];
+        assert_eq!(velocities(&s), vec![64, 72, 80, 88, 96, 96]);
+    }
+
+    #[test]
+    fn a_hairpin_without_a_mark_moves_one_level_and_a_mark_inside_cuts_it() {
+        let mut s = score(quarters(4), vec![]);
+        s.hairpins = vec![hairpin(0, 960, "diminuendo")];
+        assert_eq!(velocities(&s), vec![80, 72, 64, 64]);
+        // A mark that goes the other way is not where the hairpin leads: it applies once it is reached.
+        s.dynamics = vec![mark(960, "ff")];
+        assert_eq!(velocities(&s), vec![80, 72, 112, 112]);
+        s.dynamics = vec![mark(480, "pp")];
+        assert_eq!(velocities(&s), vec![80, 33, 33, 33]);
+    }
+
+    #[test]
+    fn both_passes_of_a_repeat_have_the_same_dynamics() {
+        let mut s = score(quarters(2), vec![]);
+        s.bars = 1;
+        s.repeat_bar = Some(0);
+        s.dynamics = vec![mark(0, "p"), mark(480, "f")];
+        assert_eq!(velocities(&s), vec![49, 96, 49, 96]);
+    }
+
+    #[test]
+    fn a_rolled_chord_starts_from_the_bottom_and_ends_together() {
+        let mut s = score(vec![note("g", 0, 480, 67), note("c", 0, 480, 60), note("e", 0, 480, 64)], vec![]);
+        s.treble[0].arpeggio = true;
+        assert_eq!(attacks(&s).iter().map(|a| (a.0, a.1)).collect::<Vec<_>>(), vec![(0, 60), (30, 64), (60, 67)]);
+        let (events, _) = build_events(&s);
+        let offs: Vec<u64> = events.iter().filter(|e| e.bytes[0] & 0xF0 == 0x80).map(|e| e.time_us).collect();
+        assert_eq!(offs, vec![ticks_to_us(480, 120); 3]);
+    }
+
+    #[test]
+    fn marks_must_be_known_inside_the_score_and_apart() {
+        let mut s = score(quarters(2), vec![]);
+        s.dynamics = vec![mark(0, "p"), mark(480, "mf")];
+        s.hairpins = vec![hairpin(0, 480, "crescendo"), hairpin(480, 960, "diminuendo")];
+        assert_eq!(codes(&s), vec![]);
+        s.dynamics.push(mark(480, "f"));
+        s.hairpins.push(hairpin(240, 720, "crescendo"));
+        // One for each hairpin that starts before the one before it ends, as `validateScore` reports them.
+        assert_eq!(codes(&s), vec![IssueCode::Dynamic, IssueCode::Hairpin, IssueCode::Hairpin]);
+        s.dynamics = vec![mark(0, "loud")];
+        s.hairpins = vec![hairpin(0, 999_999, "crescendo")];
+        assert_eq!(codes(&s), vec![IssueCode::Dynamic, IssueCode::Hairpin]);
+    }
+
+    #[test]
+    fn a_key_signature_has_at_most_five_signs() {
+        let mut s = score(vec![], vec![]);
+        s.key_fifths = -5;
+        assert_eq!(codes(&s), vec![]);
+        s.key_fifths = 6;
+        assert_eq!(codes(&s), vec![IssueCode::KeySignature]);
+    }
+
+    #[test]
+    fn each_voice_has_its_own_rhythm() {
+        let second = |mut n: ScoreNoteDto| {
+            n.voice = 1;
+            n
+        };
+        let mut s = score(vec![note("a", 0, 240, 79), note("b", 240, 240, 77), second(note("c", 0, 480, 71))], vec![]);
+        assert_eq!(codes(&s), vec![]);
+        // In the same voice the held C runs over both eighths.
+        s.treble.push(note("d", 0, 480, 60));
+        assert_eq!(codes(&s), vec![IssueCode::Overlap, IssueCode::Overlap]);
+        s.treble[3].voice = 2;
+        assert_eq!(codes(&s), vec![IssueCode::Voice]);
+    }
+
+    #[test]
+    fn a_tie_stays_in_its_voice() {
+        let mut s = score(vec![tied(note("a", 0, 480, 60)), note("b", 480, 480, 60)], vec![]);
+        s.treble[1].voice = 1;
+        assert_eq!(codes(&s), vec![IssueCode::Tie]);
+    }
+
+    /// The (start, end) ticks of each time `key` sounds, at 120 BPM.
+    fn sounds(s: &ScoreDto, key: u8) -> Vec<(u32, u32)> {
+        let (events, _) = build_events(s);
+        let tick = |us: u64| ((us * 120 + 62_500) / 125_000) as u32;
+        let mut out = Vec::new();
+        let mut on = None;
+        for e in events.iter().filter(|e| e.bytes[1] == key) {
+            match e.bytes[0] & 0xF0 {
+                0x90 => {
+                    assert!(on.is_none(), "struck while still sounding");
+                    on = Some(tick(e.time_us));
+                }
+                _ => out.push((on.take().expect("released twice"), tick(e.time_us))),
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn one_key_in_two_voices_never_cuts_itself_short() {
+        let two = |first: ScoreNoteDto, mut other: ScoreNoteDto| {
+            other.voice = 1;
+            score(vec![first, other], vec![])
+        };
+        // A unison is one note, as long as the longest.
+        assert_eq!(sounds(&two(note("a", 0, 240, 60), note("b", 0, 960, 60)), 60), vec![(0, 960)]);
+        // Struck again while held: released there, and held to the end of the longer one.
+        assert_eq!(sounds(&two(note("a", 0, 1920, 60), note("b", 480, 240, 60)), 60), vec![(0, 480), (480, 1920)]);
+        // One after the other is untouched.
+        assert_eq!(sounds(&two(note("a", 0, 480, 60), note("b", 480, 480, 60)), 60), vec![(0, 480), (480, 960)]);
     }
 }

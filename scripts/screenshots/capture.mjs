@@ -147,6 +147,8 @@ try {
   await click('app-sidebar nav button', 'Scores');
   await waitFor('app-score-staff svg');
   await sleep(600); // the staff measures its width and lays the bars out in lines
+  await click('app-score-editor button', 'Edit'); // a score opens in read mode, where notes cannot be selected
+  await waitFor('app-score-staff g[role="button"]');
   await evaluate(`(() => {
     const note = document.querySelectorAll('app-score-staff g[role="button"]')[9];
     note.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerId: 1 }));

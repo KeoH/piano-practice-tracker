@@ -88,7 +88,7 @@ describe('ExportService', () => {
   });
 
   describe('scores as PDF', () => {
-    const score = { ...newScore('sc1', 'Gymnopédie / No. 1', '2026-01-01'), treble: [{ id: 'a', tick: 0, duration_ticks: 480, key: 72, accidental: null, tie: false }] };
+    const score = { ...newScore('sc1', 'Gymnopédie / No. 1', '2026-01-01'), treble: [{ id: 'a', tick: 0, duration_ticks: 480, key: 72, accidental: null, tie: false, arpeggio: false, voice: 0 }] };
 
     it('asks for a .pdf, draws the score and sends the PDF to the backend', async () => {
       const { mock, exports, toast } = setup();

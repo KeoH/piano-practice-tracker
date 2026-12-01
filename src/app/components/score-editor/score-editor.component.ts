@@ -1,27 +1,34 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject } from '@angular/core';
 import { ConfirmService } from '../../core/confirm.service';
-import { ExportService, scorePdfKey } from '../../core/export.service';
+import { ExportService, scorePdfKey, scoreWavKey } from '../../core/export.service';
 import { formatMs } from '../../core/format';
 import { I18nService } from '../../core/i18n/i18n.service';
 import { PluralPipe, TranslatePipe } from '../../core/i18n/translate.pipe';
+import type { DynamicLevel } from '../../core/models';
 import type { NoteKind } from '../../core/music';
 import { parseNoteNames, spelledNoteName } from '../../core/music';
 import {
+  DYNAMIC_LEVELS,
+  KEY_SIGNATURES,
   MAX_BARS,
-  MAX_BPM,
-  MIN_BPM,
   PALETTE_KINDS,
   TIME_SIGNATURES,
+  VOICES,
   canDot,
   barLabel,
   barTicks,
+  bpmFromShown,
+  isCompound,
   minBars,
   noteCount,
   notatedValue,
   scoreDurationMs,
+  shownTempo,
+  shownTempoRange,
 } from '../../core/score';
 import { SCORE_ZOOM_STEPS, ScoreStore } from '../../core/score.store';
 import { TauriApiService } from '../../core/tauri-api.service';
+import { SCORE_SCALE_STEPS, UiPrefsStore } from '../../core/ui-prefs.store';
 import { IconComponent } from '../icon/icon.component';
 import { RateSelectComponent } from '../rate-select/rate-select.component';
 import { ScorePieceSelectComponent } from '../score-piece-select/score-piece-select.component';
@@ -54,6 +61,7 @@ const GLYPH_LIFT: Record<NoteKind, number> = { whole: -9, half: -2, quarter: -2,
 })
 export class ScoreEditorComponent {
   protected readonly store = inject(ScoreStore);
+  protected readonly prefs = inject(UiPrefsStore);
   protected readonly api = inject(TauriApiService);
   private readonly i18n = inject(I18nService);
   private readonly confirm = inject(ConfirmService);
@@ -64,8 +72,14 @@ export class ScoreEditorComponent {
   protected readonly glyphLift = GLYPH_LIFT;
   protected readonly palette = PALETTE_KINDS;
   protected readonly timeSignatures = TIME_SIGNATURES;
-  protected readonly MIN_BPM = MIN_BPM;
-  protected readonly MAX_BPM = MAX_BPM;
+  protected readonly keySignatures = KEY_SIGNATURES;
+  protected readonly dynamicLevels = DYNAMIC_LEVELS;
+  protected readonly voices = VOICES;
+  protected readonly hairpinKinds = ['crescendo', 'diminuendo'] as const;
+  protected readonly arpeggiated = computed(() => !!this.store.selectedChord()?.some((n) => n.arpeggio));
+  protected readonly isCompound = isCompound;
+  protected readonly shownTempo = shownTempo;
+  protected readonly shownTempoRange = shownTempoRange;
   protected readonly canDot = canDot;
   protected readonly minBars = minBars;
 
@@ -82,15 +96,27 @@ export class ScoreEditorComponent {
     const d = this.store.doc();
     return !!d && this.exporter.isBusy(scorePdfKey(d.id));
   });
-  protected readonly canZoomIn = computed(() => this.store.zoom() < SCORE_ZOOM_STEPS.at(-1)!);
-  protected readonly canZoomOut = computed(() => this.store.zoom() > SCORE_ZOOM_STEPS[0]);
-  /** Pickup lengths the time signature allows, in half beats (0 = none). */
+  /** The WAV is being rendered. */
+  protected readonly exportingWav = computed(() => {
+    const d = this.store.doc();
+    return !!d && this.exporter.isBusy(scoreWavKey(d.id));
+  });
+  /** Zoom of the whole score, as a percentage. */
+  protected readonly zoomPercent = computed(() => Math.round(this.prefs.scoreScale() * 100));
+  protected readonly canZoomIn = computed(() => this.prefs.scoreScale() < SCORE_SCALE_STEPS.at(-1)!);
+  protected readonly canZoomOut = computed(() => this.prefs.scoreScale() > SCORE_SCALE_STEPS[0]);
+  /** The spacing (`ScoreStore.zoom`, pixels per quarter note) can still change. */
+  protected readonly canSpaceMore = computed(() => this.store.zoom() < SCORE_ZOOM_STEPS.at(-1)!);
+  protected readonly canSpaceLess = computed(() => this.store.zoom() > SCORE_ZOOM_STEPS[0]);
+  /** Pickup lengths the time signature allows, in eighths (0 = none); named in beats, or in eighths in a compound meter. */
   protected readonly pickupOptions = computed(() => {
     const d = this.store.doc();
     if (!d) return [];
     const bar = barTicks(d);
     const out = [{ ticks: 0, label: this.i18n.t('score.pickupNone') }];
-    for (let t = 240; t < bar; t += 240) out.push({ ticks: t, label: this.i18n.plural('score.pickupBeats', t / 480) });
+    for (let t = 240; t < bar; t += 240) {
+      out.push({ ticks: t, label: isCompound(d) ? this.i18n.plural('score.pickupEighths', t / 240) : this.i18n.plural('score.pickupBeats', t / 480) });
+    }
     return out;
   });
   /** Where the repeat sign is, for the panel that shows the selected one. */
@@ -106,7 +132,7 @@ export class ScoreEditorComponent {
     if (!ref) return '';
     const names = parseNoteNames(this.i18n.t('music.noteNames'));
     const kind = notatedValue(ref.note.duration_ticks)?.kind ?? 'quarter';
-    return this.i18n.t('score.selected', {
+    return this.i18n.t(ref.note.voice === 1 ? 'score.selectedSecondVoice' : 'score.selected', {
       note: spelledNoteName(ref.note.key, ref.note.accidental, names),
       value: this.i18n.t(`score.values.${kind === 'thirtysecond' ? 'sixteenth' : kind}`),
     });
@@ -114,7 +140,11 @@ export class ScoreEditorComponent {
 
   constructor() {
     void this.open();
-    inject(DestroyRef).onDestroy(() => void this.store.flush());
+    // Leaving the view ends the edit mode: coming back, the score is read-only again.
+    inject(DestroyRef).onDestroy(() => {
+      this.store.setEditMode(false);
+      void this.store.flush();
+    });
   }
 
   /** Refreshes the list and opens the last score. */
@@ -125,6 +155,16 @@ export class ScoreEditorComponent {
       const first = this.store.scores()[0];
       if (first) await this.store.select(first.id);
     }
+  }
+
+  /** "3♭ · E♭ major / C minor". */
+  protected keyLabel(fifths: number): string {
+    const name = this.i18n.t(`score.keys.k${fifths + 5}` as 'score.keys.k5');
+    return fifths === 0 ? name : `${Math.abs(fifths)}${fifths > 0 ? '♯' : '♭'} · ${name}`;
+  }
+
+  protected dynamicKey(level: DynamicLevel): `score.dynamics.${DynamicLevel}` {
+    return `score.dynamics.${level}`;
   }
 
   protected valueLabel(kind: NoteKind): string {
@@ -141,8 +181,8 @@ export class ScoreEditorComponent {
   protected setBpm(input: HTMLInputElement): void {
     const d = this.store.doc();
     if (!d) return;
-    this.store.setBpm(+input.value);
-    input.value = String(this.store.doc()?.bpm ?? d.bpm);
+    this.store.setBpm(bpmFromShown(d, +input.value));
+    input.value = String(shownTempo(this.store.doc() ?? d));
   }
 
   protected setMeter(value: string): void {
@@ -162,7 +202,7 @@ export class ScoreEditorComponent {
     if (ok) await this.store.remove(d.id);
   }
 
-  protected zoom(direction: 1 | -1): void {
+  protected space(direction: 1 | -1): void {
     const steps: readonly number[] = SCORE_ZOOM_STEPS;
     const i = steps.indexOf(this.store.zoom());
     this.store.zoom.set(steps[Math.min(steps.length - 1, Math.max(0, (i < 0 ? 2 : i) + direction))]);
@@ -170,13 +210,13 @@ export class ScoreEditorComponent {
 
   /** Starts dragging the repeat sign from the palette; the staff takes the drop (or a click just chooses it). */
   protected startRepeatDrag(ev: PointerEvent): void {
-    if (ev.button !== 0) return;
+    if (ev.button !== 0 || !this.store.editMode()) return;
     this.store.repeatDrag.set(true);
   }
 
   /** Starts dragging a note value from the palette; the staff takes the drop (or a click just chooses it). */
   protected startDrag(ev: PointerEvent, kind: NoteKind): void {
-    if (ev.button !== 0) return;
+    if (ev.button !== 0 || !this.store.editMode()) return;
     this.store.paletteDrag.set({ kind, dotted: this.store.dotted() && canDot(kind) });
   }
 }

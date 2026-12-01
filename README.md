@@ -41,11 +41,12 @@ A desktop app for Linux, macOS and Windows, built with **Tauri v2** (Rust) and *
 - **Compare two takes** on the same time scale.
 
 ### Scores
-- **Write a fragment on a staff:** treble clef for the right hand and bass clef for the left, in 4/4, 3/4 or 2/4. The bars continue on new lines like a printed score. Drag note values (whole to sixteenth, dotted, sharps and flats) onto the bars, move them, and listen while you write.
+- **Write a fragment on a staff:** treble clef for the right hand and bass clef for the left, in 4/4, 3/4, 2/4, 6/8, 9/8 or 12/8, with a key signature of up to five sharps or flats. The bars continue on new lines like a printed score. Drag note values (whole to sixteenth, dotted, sharps and flats) onto the bars, move them, and listen while you write.
 - **Chords, ties, pickups and repeats:** put a note on the beat of another to make a chord, tie notes (also over bar lines), start with a shorter pickup bar (the score closes with the bar that completes it) and end with a repeat sign to play it twice.
+- **Two voices per hand and expression:** give a staff a second line with its own rhythm, and add dynamics, crescendo and diminuendo hairpins and arpeggios, which you also hear.
 - **A tools panel that stays in view** while a long score scrolls: transport, note values and the score's settings. The app's side menu can also be folded to icons to make room.
 - A score is saved as a **fragment** you can place in the composer or turn into a challenge.
-- **Download a score as a PDF** that looks like printed sheet music: A4 pages with the title and tempo, the grand staff in systems with a brace, beamed eighths and sixteenths, ties, slurs, repeat signs, bar numbers and page numbers.
+- **Download a score as a PDF** that looks like printed sheet music: A4 pages with the title and tempo, the grand staff in systems with a brace, beamed eighths and sixteenths, two voices, ties, slurs, dynamics, repeat signs, bar numbers and page numbers.
 
 ### Composer
 - Arrange fragments on up to 15 **tracks**, each with its own General MIDI instrument, volume, mute and solo.

@@ -54,4 +54,18 @@ describe('UiPrefsStore', () => {
     prefs.setTimelineMode('activity');
     expect(prefs.timelineMode()).toBe('activity');
   });
+
+  it('keeps the zoom of the score between its limits and remembers it, ignoring a stored value that is not a step', () => {
+    localStorage.clear();
+    const prefs = new UiPrefsStore();
+    expect(prefs.scoreScale()).toBe(1);
+    for (let i = 0; i < 20; i++) prefs.zoomScore(-1);
+    expect(prefs.scoreScale()).toBe(0.6);
+    prefs.zoomScore(1);
+    expect(new UiPrefsStore().scoreScale()).toBe(0.7);
+    prefs.resetScoreScale();
+    expect(new UiPrefsStore().scoreScale()).toBe(1);
+    localStorage.setItem('piano-tracker.scoreScale', '9');
+    expect(new UiPrefsStore().scoreScale()).toBe(1);
+  });
 });

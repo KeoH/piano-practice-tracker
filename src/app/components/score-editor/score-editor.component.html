@@ -8,7 +8,9 @@
         <input
           #titleIn
           id="score-title"
-          class="-mx-2 min-w-0 rounded-lg border border-transparent bg-transparent px-2 py-0.5 text-[22px] leading-tight font-semibold tracking-[-0.01em] text-fg-strong hover:border-line focus:border-line-hover focus:outline-none"
+          class="-mx-2 min-w-0 rounded-lg border border-transparent bg-transparent px-2 py-0.5 text-[22px] leading-tight font-semibold tracking-[-0.01em] text-fg-strong focus:outline-none"
+          [class]="store.editMode() ? 'hover:border-line focus:border-line-hover' : 'cursor-default'"
+          [readOnly]="!store.editMode()"
           [value]="doc.title"
           (blur)="saveTitle(titleIn)"
           (keydown.enter)="titleIn.blur()"
@@ -19,17 +21,30 @@
         <app-score-piece-select class="mt-1" [scoreId]="doc.id" />
       </div>
       <div class="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          class="btn"
+          [class]="store.editMode() ? 'btn-primary' : ''"
+          [title]="(store.editMode() ? 'score.editDoneHint' : 'score.editHint') | t"
+          (click)="store.setEditMode(!store.editMode())"
+        >
+          <app-icon [name]="store.editMode() ? 'check' : 'pencil'" [size]="15" /> {{ (store.editMode() ? 'score.editDone' : 'score.edit') | t }}
+        </button>
+        <span class="h-6 w-px bg-line-strong" aria-hidden="true"></span>
         <button type="button" class="btn" [disabled]="!notes() || !api.available" (click)="store.useAsChallenge()">
           <app-icon name="target" [size]="15" /> {{ 'fragments.useAsChallenge' | t }}
+        </button>
+        <button type="button" class="btn" [disabled]="!notes() || !api.available || exportingWav()" [title]="'export.wavHint' | t" (click)="exporter.exportScoreWav(doc)">
+          <app-icon name="download" [size]="15" /> {{ (exportingWav() ? 'export.exporting' : 'export.wav') | t }}
         </button>
         <button type="button" class="btn" [disabled]="!notes() || !api.available || exportingPdf()" [title]="'export.pdfHint' | t" (click)="exporter.exportScore(doc)">
           <app-icon name="download" [size]="15" /> {{ (exportingPdf() ? 'export.exporting' : 'export.pdf') | t }}
         </button>
         <span class="h-6 w-px bg-line-strong" aria-hidden="true"></span>
-        <button type="button" class="btn btn-ghost btn-icon" [disabled]="!store.canUndo()" (click)="store.undo()" [attr.aria-label]="'score.undo' | t" [title]="'score.undo' | t">
+        <button type="button" class="btn btn-ghost btn-icon" [disabled]="!store.editMode() || !store.canUndo()" (click)="store.undo()" [attr.aria-label]="'score.undo' | t" [title]="'score.undo' | t">
           <app-icon name="undo" [size]="17" />
         </button>
-        <button type="button" class="btn btn-ghost btn-icon" [disabled]="!store.canRedo()" (click)="store.redo()" [attr.aria-label]="'score.redo' | t" [title]="'score.redo' | t">
+        <button type="button" class="btn btn-ghost btn-icon" [disabled]="!store.editMode() || !store.canRedo()" (click)="store.redo()" [attr.aria-label]="'score.redo' | t" [title]="'score.redo' | t">
           <app-icon name="redo" [size]="17" />
         </button>
         <button type="button" class="btn btn-ghost btn-icon hover:text-rec-soft" (click)="deleteScore()" [attr.aria-label]="'score.delete' | t" [title]="'score.delete' | t">
@@ -39,9 +54,10 @@
     </header>
 
     <div class="flex flex-col gap-3.5 lg:flex-row lg:items-start">
-      <!-- Tools: they stay in view at the side while the score scrolls -->
+      <!-- Tools: they stay in view at the side while the score scrolls. As a column they must not wrap: in a short
+           window the panel scrolls, while wrapping would put the last sections in a second, clipped column -->
       <aside
-        class="sticky top-3 z-20 flex flex-row flex-wrap items-center gap-x-4 gap-y-3 rounded-[14px] border border-line bg-ink-800 p-4 lg:max-h-[calc(100vh-1.5rem)] lg:w-[236px] lg:gap-y-4 lg:shrink-0 lg:flex-col lg:items-stretch lg:overflow-y-auto lg:overflow-x-hidden lg:[scrollbar-width:none] lg:[&::-webkit-scrollbar]:hidden"
+        class="sticky top-3 z-20 flex flex-row flex-wrap items-center gap-x-4 gap-y-3 rounded-[14px] border border-line bg-ink-800 p-4 lg:max-h-[calc(100vh-1.5rem)] lg:w-[236px] lg:gap-y-4 lg:shrink-0 lg:flex-col lg:flex-nowrap lg:items-stretch lg:overflow-y-auto lg:overflow-x-hidden lg:[scrollbar-width:none] lg:[&::-webkit-scrollbar]:hidden"
         [attr.aria-label]="'score.tools' | t"
       >
         <!-- Transport -->
@@ -71,6 +87,24 @@
 
         <span class="hidden h-px bg-line-strong lg:block" aria-hidden="true"></span>
 
+        <!-- Zoom: the size of the whole score. A view setting, so it also works in read mode -->
+        <div class="flex items-center justify-between gap-2 text-[12.5px]">
+          <span class="text-muted" id="score-zoom-label">{{ 'score.zoom' | t }}</span>
+          <div class="flex items-center gap-0.5" role="group" aria-labelledby="score-zoom-label">
+            <button type="button" class="btn btn-ghost btn-icon" [disabled]="!canZoomOut()" (click)="prefs.zoomScore(-1)" [attr.aria-label]="'score.zoomOut' | t" [title]="'score.zoomOut' | t">
+              <app-icon name="zoom-out" [size]="17" />
+            </button>
+            <button type="button" class="btn btn-ghost tabular w-[52px] justify-center px-0 text-[12.5px]" (click)="prefs.resetScoreScale()" [attr.aria-label]="'score.zoomReset' | t: { n: zoomPercent() }" [title]="'score.zoomReset' | t: { n: zoomPercent() }">
+              {{ zoomPercent() }}%
+            </button>
+            <button type="button" class="btn btn-ghost btn-icon" [disabled]="!canZoomIn()" (click)="prefs.zoomScore(1)" [attr.aria-label]="'score.zoomIn' | t" [title]="'score.zoomIn' | t">
+              <app-icon name="zoom-in" [size]="17" />
+            </button>
+          </div>
+        </div>
+
+        <span class="hidden h-px bg-line-strong lg:block" aria-hidden="true"></span>
+
         <!-- Note values to drag onto the staff -->
         <section class="flex flex-col gap-2.5" [attr.aria-label]="'score.palette' | t">
           <h2 class="hidden text-xs font-semibold text-faint lg:block">{{ 'score.palette' | t }}</h2>
@@ -78,11 +112,12 @@
             @for (k of palette; track k) {
               <button
                 type="button"
-                class="flex h-11 w-11 touch-none items-center justify-center rounded-[10px] border text-[30px] leading-none select-none lg:w-full"
+                class="flex h-11 w-11 touch-none items-center justify-center rounded-[10px] border text-[30px] leading-none select-none disabled:cursor-default disabled:opacity-40 lg:w-full"
                 [class]="store.kind() === k ? 'border-accent/60 bg-accent/15 text-accent-hover' : 'border-line-strong bg-ink-750 text-fg hover:border-line-hover'"
                 [attr.aria-pressed]="store.kind() === k"
                 [attr.aria-label]="valueLabel(k)"
                 [title]="valueLabel(k)"
+                [disabled]="!store.editMode()"
                 (pointerdown)="startDrag($event, k)"
                 (click)="store.chooseKind(k)"
               >
@@ -93,7 +128,7 @@
               type="button"
               class="btn h-11 w-11 justify-center px-0 text-lg lg:w-full"
               [class]="store.dotted() ? 'border-accent/45 bg-accent/15 text-accent-hover' : ''"
-              [disabled]="!canDot(store.kind())"
+              [disabled]="!store.editMode() || !canDot(store.kind())"
               [attr.aria-pressed]="store.dotted()"
               [attr.aria-label]="'score.dotted' | t"
               [title]="'score.dotted' | t"
@@ -104,7 +139,28 @@
           </div>
         </section>
 
-        <!-- Tie, sharp and flat -->
+        <!-- The voice the notes are written in: each one of a staff has its own rhythm -->
+        <div class="flex items-center justify-between gap-2 text-[12.5px]">
+          <span class="text-muted" id="score-voice-label">{{ 'score.voice' | t }}</span>
+          <div class="flex items-center gap-1" role="group" aria-labelledby="score-voice-label">
+            @for (v of voices; track v) {
+              <button
+                type="button"
+                class="btn tabular h-[34px] w-[38px] justify-center px-0 text-[13px]"
+                [class]="store.voice() === v ? 'border-accent/45 bg-accent/15 text-accent-hover' : ''"
+                [attr.aria-pressed]="store.voice() === v"
+                [attr.aria-label]="'score.voiceNumber' | t: { n: v + 1 }"
+                [title]="'score.voiceHint' | t"
+                [disabled]="!store.editMode()"
+                (click)="store.setVoice(v)"
+              >
+                {{ v + 1 }}
+              </button>
+            }
+          </div>
+        </div>
+
+        <!-- Tie, slur, accidentals and the repeat sign -->
         <div class="grid grid-cols-3 gap-2" role="group" [attr.aria-label]="'score.marks' | t">
           <button
             type="button"
@@ -122,11 +178,11 @@
             type="button"
             class="btn h-11 w-11 justify-center px-0 lg:w-full"
             [disabled]="!store.selectedNote()"
-            [class]="store.selectedStartsSlur() ? 'border-accent/45 bg-accent/15 text-accent-hover' : ''"
-            [attr.aria-pressed]="store.selectedStartsSlur()"
+            [class]="store.slurTool() ? 'border-accent/45 bg-accent/15 text-accent-hover' : ''"
+            [attr.aria-pressed]="store.slurTool()"
             [attr.aria-label]="'score.slur' | t"
             [title]="'score.slurHint' | t"
-            (click)="store.toggleSlurSelected()"
+            (click)="store.toggleSlurTool()"
           >
             <svg width="22" height="14" viewBox="0 0 22 14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
               <path d="M2 8 C5 -1 17 -1 20 8" />
@@ -141,6 +197,7 @@
             [attr.aria-pressed]="store.accidental() === 'sharp'"
             [attr.aria-label]="'score.sharp' | t"
             [title]="'score.sharp' | t"
+            [disabled]="!store.editMode()"
             (click)="store.toggleAccidental('sharp')"
           >
             <span class="music text-[26px] leading-none -translate-y-[8px]" aria-hidden="true">♯</span>
@@ -152,9 +209,22 @@
             [attr.aria-pressed]="store.accidental() === 'flat'"
             [attr.aria-label]="'score.flat' | t"
             [title]="'score.flat' | t"
+            [disabled]="!store.editMode()"
             (click)="store.toggleAccidental('flat')"
           >
             <span class="music text-[26px] leading-none -translate-y-[8px]" aria-hidden="true">♭</span>
+          </button>
+          <button
+            type="button"
+            class="btn h-11 w-11 justify-center px-0 lg:w-full"
+            [class]="store.accidental() === 'natural' ? 'border-accent/45 bg-accent/15 text-accent-hover' : ''"
+            [attr.aria-pressed]="store.accidental() === 'natural'"
+            [attr.aria-label]="'score.natural' | t"
+            [title]="'score.natural' | t"
+            [disabled]="!store.editMode()"
+            (click)="store.toggleAccidental('natural')"
+          >
+            <span class="music text-[26px] leading-none -translate-y-[8px]" aria-hidden="true">♮</span>
           </button>
           <button
             type="button"
@@ -163,6 +233,7 @@
             [attr.aria-pressed]="store.repeatTool()"
             [attr.aria-label]="'score.repeat' | t"
             [title]="'score.repeatHint' | t"
+            [disabled]="!store.editMode()"
             (pointerdown)="startRepeatDrag($event)"
             (click)="store.toggleRepeatTool()"
           >
@@ -175,10 +246,80 @@
           </button>
         </div>
 
+        <!-- Dynamics, hairpins and the arpeggio: they go where the selected note is -->
+        <section class="flex flex-col gap-2.5" [attr.aria-label]="'score.expression' | t">
+          <h2 class="hidden text-xs font-semibold text-faint lg:block">{{ 'score.expression' | t }}</h2>
+          <div class="grid grid-cols-6 gap-2 lg:grid-cols-3" role="group" [attr.aria-label]="'score.expression' | t">
+            @for (level of dynamicLevels; track level) {
+              <button
+                type="button"
+                class="btn h-9 w-11 justify-center px-0 font-bold italic lg:w-full"
+                style="font-family: 'Times New Roman', 'Liberation Serif', serif; font-size: 17px"
+                [class]="store.selectedDynamic() === level ? 'border-accent/45 bg-accent/15 text-accent-hover' : ''"
+                [attr.aria-pressed]="store.selectedDynamic() === level"
+                [attr.aria-label]="dynamicKey(level) | t"
+                [title]="dynamicKey(level) | t"
+                [disabled]="!store.selectedNote()"
+                (click)="store.toggleDynamic(level)"
+              >
+                {{ level }}
+              </button>
+            }
+            @for (kind of hairpinKinds; track kind) {
+              <button
+                type="button"
+                class="btn h-9 w-11 justify-center px-0 lg:w-full"
+                [class]="store.hairpinTool() === kind ? 'border-accent/45 bg-accent/15 text-accent-hover' : ''"
+                [attr.aria-pressed]="store.hairpinTool() === kind"
+                [attr.aria-label]="(kind === 'crescendo' ? 'score.crescendo' : 'score.diminuendo') | t"
+                [title]="(kind === 'crescendo' ? 'score.crescendoHint' : 'score.diminuendoHint') | t"
+                [disabled]="!store.selectedNote()"
+                (click)="store.toggleHairpinTool(kind)"
+              >
+                <svg width="22" height="12" viewBox="0 0 22 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+                  <path [attr.d]="kind === 'crescendo' ? 'M20 1 L2 6 L20 11' : 'M2 1 L20 6 L2 11'" />
+                </svg>
+              </button>
+            }
+            <button
+              type="button"
+              class="btn h-9 w-11 justify-center px-0 lg:w-full"
+              [class]="arpeggiated() ? 'border-accent/45 bg-accent/15 text-accent-hover' : ''"
+              [attr.aria-pressed]="arpeggiated()"
+              [attr.aria-label]="'score.arpeggio' | t"
+              [title]="'score.arpeggioHint' | t"
+              [disabled]="!store.selectedChord()"
+              (click)="store.toggleArpeggioSelected()"
+            >
+              <svg width="8" height="18" viewBox="0 0 8 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
+                <path d="M4 1 Q7 3 4 5 Q1 7 4 9 Q7 11 4 13 Q1 15 4 17" />
+              </svg>
+            </button>
+          </div>
+        </section>
+
         <!-- The selected note, or what to do -->
         <div class="flex min-w-0 flex-1 flex-col gap-2.5 text-[12.5px] leading-relaxed text-muted lg:flex-none">
-          @if (store.selectedNote()) {
+          @if (!store.editMode()) {
+            <span class="leading-snug text-fg" role="status">{{ 'score.readHint' | t }}</span>
+          } @else if (store.selectedNote()) {
             <span class="text-fg">{{ selectedLabel() }}</span>
+            @if (store.slurTool()) {
+              <span class="leading-snug text-accent-hover" role="status">{{ 'score.slurChosen' | t }}</span>
+            } @else if (store.hairpinTool()) {
+              <span class="leading-snug text-accent-hover" role="status">{{ 'score.hairpinChosen' | t }}</span>
+            } @else {
+              @if (store.selectedStartsSlur()) {
+                <button type="button" class="btn h-8 hover:text-rec-soft" (click)="store.removeSlurFromSelected()">
+                  <app-icon name="trash" [size]="14" /> {{ 'score.removeSlur' | t }}
+                </button>
+              }
+              @if (store.selectedHairpin()) {
+                <button type="button" class="btn h-8 hover:text-rec-soft" (click)="store.removeHairpinFromSelected()">
+                  <app-icon name="trash" [size]="14" /> {{ 'score.removeHairpin' | t }}
+                </button>
+              }
+            }
             <button type="button" class="btn h-8 hover:text-rec-soft" (click)="store.removeSelected()">
               <app-icon name="trash" [size]="14" /> {{ 'score.removeNote' | t }}
             </button>
@@ -208,20 +349,30 @@
                 id="score-bpm"
                 type="number"
                 class="field tabular h-[34px] w-[68px] px-2 py-0 text-[13px]"
-                [min]="MIN_BPM"
-                [max]="MAX_BPM"
-                [value]="doc.bpm"
+                [min]="shownTempoRange(doc).min"
+                [max]="shownTempoRange(doc).max"
+                [value]="shownTempo(doc)"
+                [disabled]="!store.editMode()"
                 (change)="setBpm(bpmIn)"
               />
-              <span class="text-faint">{{ 'score.bpmUnit' | t }}</span>
+              <span class="text-faint" [title]="isCompound(doc) ? ('score.dottedTempoHint' | t) : ''">{{ (isCompound(doc) ? 'score.bpmUnitDotted' : 'score.bpmUnit') | t }}</span>
             </span>
           </div>
 
           <div class="flex items-center justify-between gap-2">
             <label for="score-meter" class="text-muted">{{ 'score.timeSignature' | t }}</label>
-            <select id="score-meter" class="field tabular h-[34px] w-[84px] px-2 py-0 text-[13px]" (change)="setMeter($any($event.target).value)">
-              @for (m of timeSignatures; track m.beats) {
+            <select id="score-meter" class="field tabular h-[34px] w-[84px] px-2 py-0 text-[13px]" [disabled]="!store.editMode()" (change)="setMeter($any($event.target).value)">
+              @for (m of timeSignatures; track m.beats + '/' + m.beat_unit) {
                 <option [value]="m.beats + '/' + m.beat_unit" [selected]="m.beats === doc.beats && m.beat_unit === doc.beat_unit">{{ m.beats }}/{{ m.beat_unit }}</option>
+              }
+            </select>
+          </div>
+
+          <div class="flex flex-col gap-1.5">
+            <label for="score-key" class="text-muted">{{ 'score.keySignature' | t }}</label>
+            <select id="score-key" class="field h-[34px] w-full min-w-[170px] px-2 py-0 text-[13px]" [disabled]="!store.editMode()" (change)="store.setKeySignature(+$any($event.target).value)">
+              @for (k of keySignatures; track k) {
+                <option [value]="k" [selected]="k === doc.key_fifths">{{ keyLabel(k) }}</option>
               }
             </select>
           </div>
@@ -229,11 +380,11 @@
           <div class="flex items-center justify-between gap-2">
             <span class="text-muted" id="score-bars-label">{{ 'score.barsLabel' | t }}</span>
             <div class="flex items-center gap-1" role="group" aria-labelledby="score-bars-label">
-              <button type="button" class="btn btn-icon h-[34px] w-[34px]" [disabled]="doc.bars <= minBars(doc)" (click)="store.setBars(doc.bars - 1)" [attr.aria-label]="'score.removeBar' | t" [title]="'score.removeBar' | t">
+              <button type="button" class="btn btn-icon h-[34px] w-[34px]" [disabled]="!store.editMode() || doc.bars <= minBars(doc)" (click)="store.setBars(doc.bars - 1)" [attr.aria-label]="'score.removeBar' | t" [title]="'score.removeBar' | t">
                 <app-icon name="minus" [size]="15" />
               </button>
               <span class="tabular w-7 text-center text-[13px] text-fg">{{ doc.bars }}</span>
-              <button type="button" class="btn btn-icon h-[34px] w-[34px]" [disabled]="!canAddBar()" (click)="store.setBars(doc.bars + 1)" [attr.aria-label]="'score.addBar' | t" [title]="'score.addBar' | t">
+              <button type="button" class="btn btn-icon h-[34px] w-[34px]" [disabled]="!store.editMode() || !canAddBar()" (click)="store.setBars(doc.bars + 1)" [attr.aria-label]="'score.addBar' | t" [title]="'score.addBar' | t">
                 <app-icon name="plus" [size]="15" />
               </button>
             </div>
@@ -241,7 +392,7 @@
 
           <div class="flex items-center justify-between gap-2">
             <label for="score-pickup" class="text-muted">{{ 'score.pickup' | t }}</label>
-            <select id="score-pickup" class="field tabular h-[34px] w-[112px] px-2 py-0 text-[13px]" (change)="store.setPickup(+$any($event.target).value); $any($event.target).value = '' + (store.doc()?.pickup_ticks ?? 0)">
+            <select id="score-pickup" class="field tabular h-[34px] w-[112px] px-2 py-0 text-[13px]" [disabled]="!store.editMode()" (change)="store.setPickup(+$any($event.target).value); $any($event.target).value = '' + (store.doc()?.pickup_ticks ?? 0)">
               @for (o of pickupOptions(); track o.ticks) {
                 <option [value]="o.ticks" [selected]="o.ticks === doc.pickup_ticks">{{ o.label }}</option>
               }
@@ -251,13 +402,13 @@
           <app-rate-select class="w-full justify-between" />
 
           <div class="flex items-center justify-between gap-2">
-            <span class="text-muted" id="score-zoom-label">{{ 'score.zoom' | t }}</span>
-            <div class="flex items-center gap-0.5" role="group" aria-labelledby="score-zoom-label">
-              <button type="button" class="btn btn-ghost btn-icon" [disabled]="!canZoomOut()" (click)="zoom(-1)" [attr.aria-label]="'score.zoomOut' | t" [title]="'score.zoomOut' | t">
-                <app-icon name="zoom-out" [size]="17" />
+            <span class="text-muted" id="score-spacing-label">{{ 'score.spacing' | t }}</span>
+            <div class="flex items-center gap-0.5" role="group" aria-labelledby="score-spacing-label">
+              <button type="button" class="btn btn-ghost btn-icon" [disabled]="!canSpaceLess()" (click)="space(-1)" [attr.aria-label]="'score.spacingLess' | t" [title]="'score.spacingLess' | t">
+                <app-icon name="minus" [size]="15" />
               </button>
-              <button type="button" class="btn btn-ghost btn-icon" [disabled]="!canZoomIn()" (click)="zoom(1)" [attr.aria-label]="'score.zoomIn' | t" [title]="'score.zoomIn' | t">
-                <app-icon name="zoom-in" [size]="17" />
+              <button type="button" class="btn btn-ghost btn-icon" [disabled]="!canSpaceMore()" (click)="space(1)" [attr.aria-label]="'score.spacingMore' | t" [title]="'score.spacingMore' | t">
+                <app-icon name="plus" [size]="15" />
               </button>
             </div>
           </div>
@@ -271,7 +422,9 @@
         </div>
 
         <p class="text-[12.5px] text-faint">{{ 'score.saveHint' | t }}</p>
-        <p class="text-[12.5px] text-faint">{{ 'score.shortcuts' | t }}</p>
+        @if (store.editMode()) {
+          <p class="text-[12.5px] text-faint">{{ 'score.shortcuts' | t }}</p>
+        }
       </div>
     </div>
   </div>

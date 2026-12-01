@@ -273,6 +273,27 @@ export interface ScoreNoteDto {
   accidental: Accidental | null;
   /** Tied to the note of the same key that starts where this one ends (they sound as one note). */
   tie: boolean;
+  /** Its chord is rolled from the lowest note up (the chord rolls if any of its notes says so). */
+  arpeggio: boolean;
+  /** The voice of its staff, 0 or 1: each one has its own rhythm. */
+  voice: number;
+}
+
+export type DynamicLevel = 'pp' | 'p' | 'mp' | 'mf' | 'f' | 'ff';
+
+/** A dynamic mark between the staves: both hands play at that level from `tick` on. */
+export interface ScoreDynamicDto {
+  tick: number;
+  level: DynamicLevel;
+}
+
+export type HairpinKind = 'crescendo' | 'diminuendo';
+
+/** A hairpin: the level grows or fades from `from` to `to` (ticks). */
+export interface ScoreHairpinDto {
+  from: number;
+  to: number;
+  kind: HairpinKind;
 }
 
 /** A slur over the notes of one staff, from the note `from` to the note `to` (which starts later). */
@@ -290,6 +311,8 @@ export interface ScoreDto {
   /** Time signature: `beats` notes of `1 / beat_unit` per bar. */
   beats: number;
   beat_unit: number;
+  /** Key signature: that many sharps if positive, flats if negative (-5 to 5). */
+  key_fifths: number;
   /** Bars, the pickup bar included. */
   bars: number;
   /** Length of a shorter first bar (a pickup or anacrusis), in ticks; 0 = the first bar is whole. */
@@ -303,6 +326,10 @@ export interface ScoreDto {
   bass: ScoreNoteDto[];
   /** Slurs (phrasing curves). Notation only: they do not change what is played. */
   slurs: ScoreSlurDto[];
+  /** Dynamic marks, at most one per tick, sorted by tick. */
+  dynamics: ScoreDynamicDto[];
+  /** Hairpins that do not overlap, sorted by start. */
+  hairpins: ScoreHairpinDto[];
   /** The library fragment generated from the score (`null` until it is first saved). */
   fragment_id: string | null;
   created_at: string;

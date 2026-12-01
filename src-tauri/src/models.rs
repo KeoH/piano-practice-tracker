@@ -287,6 +287,27 @@ pub struct ScoreNoteDto {
     /// Tied to the note of the same key that starts where this one ends (they sound as one note).
     #[serde(default)]
     pub tie: bool,
+    /// Its chord is rolled from the lowest note up (the chord rolls if any of its notes says so).
+    #[serde(default)]
+    pub arpeggio: bool,
+    /// The voice of its staff, 0 or 1: each one has its own rhythm.
+    #[serde(default)]
+    pub voice: u8,
+}
+
+/// A dynamic mark: both hands play at `level` (`pp` to `ff`) from `tick` on.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ScoreDynamicDto {
+    pub tick: u32,
+    pub level: String,
+}
+
+/// A hairpin: the level grows (`crescendo`) or fades (`diminuendo`) from `from` to `to` (ticks).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ScoreHairpinDto {
+    pub from: u32,
+    pub to: u32,
+    pub kind: String,
 }
 
 /// A slur over the notes of one staff, from the note `from` to the note `to` (which starts later).
@@ -306,6 +327,9 @@ pub struct ScoreDto {
     /// Time signature: `beats` notes of `1 / beat_unit` per bar.
     pub beats: u32,
     pub beat_unit: u32,
+    /// Key signature: that many sharps if positive, flats if negative (-5 to 5).
+    #[serde(default)]
+    pub key_fifths: i8,
     /// Bars, the pickup bar included.
     pub bars: u32,
     /// Length of a shorter first bar (a pickup or anacrusis) in ticks; 0 = the first bar is whole.
@@ -320,6 +344,10 @@ pub struct ScoreDto {
     /// Slurs (phrasing curves). Notation only: they do not change what is played.
     #[serde(default)]
     pub slurs: Vec<ScoreSlurDto>,
+    #[serde(default)]
+    pub dynamics: Vec<ScoreDynamicDto>,
+    #[serde(default)]
+    pub hairpins: Vec<ScoreHairpinDto>,
     /// The library fragment generated from the score (`None` until it is first saved).
     pub fragment_id: Option<String>,
     pub created_at: String,

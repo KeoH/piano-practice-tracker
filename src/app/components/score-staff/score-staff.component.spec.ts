@@ -6,6 +6,7 @@ import { PlaybackStore } from '../../core/playback.store';
 import { newScore, scoreKey } from '../../core/score';
 import { RULER_H, layoutOf, noteX, xOfTick, yOfStep } from '../../core/score-layout';
 import { ScoreStore } from '../../core/score.store';
+import { UiPrefsStore } from '../../core/ui-prefs.store';
 import { ScoreStaffComponent } from './score-staff.component';
 
 const n = (id: string, tick: number, duration: number, key: number, accidental: ScoreNoteDto['accidental'] = null, tie = false): ScoreNoteDto => ({
@@ -15,6 +16,7 @@ const n = (id: string, tick: number, duration: number, key: number, accidental: 
   key,
   accidental,
   tie,
+  arpeggio: false, voice: 0,
 });
 
 describe('ScoreStaffComponent', () => {
@@ -38,11 +40,74 @@ describe('ScoreStaffComponent', () => {
   }
 
   beforeEach(() => {
+    localStorage.clear();
     TestBed.configureTestingModule({ providers: [mockApi({ previewNote: () => Promise.resolve() }).provider] });
     TestBed.inject(I18nService).setLang('en');
     store = TestBed.inject(ScoreStore);
+    store.setEditMode(true);
     fixture = TestBed.createComponent(ScoreStaffComponent);
     el = fixture.nativeElement;
+  });
+
+  it('ignores the pointer and the keyboard in read mode, but the ruler still moves the playhead', async () => {
+    await render({ treble: [n('a', 0, 480, 64)], repeat_bar: 1 });
+    store.setEditMode(false);
+    fixture.detectChanges();
+    const seek = vi.spyOn(store, 'seekToTick').mockResolvedValue();
+    const before = store.doc();
+    const l = layout();
+    expect(el.querySelectorAll('[role="button"], [tabindex]')).toHaveLength(0);
+    expect(noteEls()[0].getAttribute('aria-pressed')).toBeNull();
+
+    const x = noteX(l, 0);
+    const y = yOfStep(l.systems[0], 'treble', 0);
+    pointer(noteEls()[0], 'pointerdown', x, y);
+    pointer(window, 'pointermove', x + 60, y - 20);
+    pointer(window, 'pointerup', x + 60, y - 20);
+    noteEls()[0].dispatchEvent(new FocusEvent('focus'));
+    pointer(svg(), 'click', noteX(l, 960), y);
+    fixture.detectChanges();
+    expect(store.doc()).toBe(before);
+    expect(store.selectedNoteId()).toBeNull();
+
+    pointer(svg(), 'pointerdown', noteX(l, 960), l.systems[0].top + RULER_H / 2);
+    expect(seek).toHaveBeenCalled();
+  });
+
+  describe('zoom', () => {
+    const zoomTo150 = () => {
+      const prefs = TestBed.inject(UiPrefsStore);
+      while (prefs.scoreScale() < 1.5) prefs.zoomScore(1);
+    };
+
+    it('draws the whole score bigger, breaking the lines at the width that leaves', async () => {
+      Object.defineProperty(el, 'clientWidth', { configurable: true, value: 900 });
+      await render({ bars: 6 });
+      window.dispatchEvent(new Event('resize'));
+      zoomTo150();
+      fixture.detectChanges();
+      const l = layoutOf(store.doc()!, store.zoom(), 600);
+      expect(+svg().getAttribute('width')!).toBe(l.width * 1.5);
+      expect(+svg().getAttribute('height')!).toBe(l.height * 1.5);
+      expect(svg().getAttribute('viewBox')).toBe(`0 0 ${l.width} ${l.height}`);
+    });
+
+    it('puts a note where the pointer is on the zoomed score', async () => {
+      await render();
+      zoomTo150();
+      fixture.detectChanges();
+      const l = layoutOf(store.doc()!, store.zoom());
+      pointer(svg(), 'click', noteX(l, 480) * 1.5, yOfStep(l.systems[0], 'treble', 2) * 1.5);
+      expect(store.doc()!.treble[0]).toMatchObject({ tick: 480, key: 67 });
+    });
+
+    it('leaves a read-only score at its size', async () => {
+      zoomTo150();
+      fixture.componentRef.setInput('score', { ...newScore('s1', 'Étude', '') });
+      fixture.detectChanges();
+      await fixture.whenStable();
+      expect(+svg().getAttribute('height')!).toBe(layoutOf(newScore('s1', 'Étude', ''), store.zoom()).height);
+    });
   });
 
   it('draws nothing without a score', () => {
@@ -268,6 +333,39 @@ describe('ScoreStaffComponent', () => {
       expect(arcs()).toHaveLength(1); // both notes are on the first line
       await render({ beats: 3, bars: 6, treble: [n('a', 3 * 480, 480, 60), n('b', 12 * 480, 480, 62)], slurs: [slur('s1', 'a', 'b')] });
       expect(arcs()).toHaveLength(2);
+    });
+
+    it('ends a started slur on the note pressed, without selecting, focusing or moving it', async () => {
+      await render({ treble: phrase });
+      store.selectNote('a');
+      store.toggleSlurTool();
+      fixture.detectChanges();
+      const target = noteEls()[3];
+      pointer(target, 'pointerdown', 0, 0);
+      const press = new MouseEvent('mousedown', { button: 0, bubbles: true, cancelable: true });
+      target.dispatchEvent(press);
+      expect(press.defaultPrevented).toBe(true); // no focus, which would select it
+      pointer(window, 'pointermove', 80, -30);
+      pointer(window, 'pointerup', 80, -30);
+      expect(store.doc()!.slurs.map((x) => [x.from, x.to])).toEqual([['a', 'd']]);
+      expect(store.doc()!.treble).toEqual(phrase);
+      expect(store.selectedNoteId()).toBeNull();
+      expect(store.slurTool()).toBe(false);
+    });
+
+    it('lets go of a started slur on a click away from the notes, which places nothing', async () => {
+      await render({ treble: phrase });
+      store.selectNote('a');
+      store.toggleSlurTool();
+      const l = layout();
+      const at = { x: noteX(l, 1920), y: yOfStep(l.systems[0], 'treble', 2) };
+      pointer(window, 'pointermove', at.x, at.y);
+      fixture.detectChanges();
+      expect(el.querySelector('g[opacity="0.6"]')).toBeNull(); // no note follows the pointer
+      pointer(svg(), 'click', at.x, at.y);
+      expect(store.slurTool()).toBe(false);
+      expect(store.doc()!.treble).toHaveLength(4);
+      expect(store.selectedNoteId()).toBe('a');
     });
 
     it('is drawn in a read-only view too, and shift-click slurs the selected note to another', async () => {

@@ -58,6 +58,7 @@ describe('ScoreStore', () => {
     TestBed.inject(I18nService).setLang('en');
     store = TestBed.inject(ScoreStore);
     await store.select('s1');
+    store.setEditMode(true);
   });
 
   afterEach(() => vi.useRealTimers());
@@ -69,6 +70,88 @@ describe('ScoreStore', () => {
     expect(store.doc()?.id).toBe('s1');
     expect(store.canUndo()).toBe(false);
     expect(store.key()).toBe(scoreKey('s1'));
+  });
+
+  describe('read mode', () => {
+    beforeEach(() => {
+      store.placeNote('treble', 0, 0);
+      store.placeNote('treble', 480, 1);
+      store.setRepeatBar(1);
+      store.selectNote(treble()[0].id);
+      store.setEditMode(false);
+    });
+
+    it('lets go of what was selected or held when edit mode ends', () => {
+      expect(store.selectedNote()).toBeNull();
+      expect(store.repeatSelected()).toBe(false);
+      expect(store.accidental()).toBeNull();
+      expect(store.paletteDrag()).toBeNull();
+    });
+
+    it('changes nothing, and warns about nothing', () => {
+      const before = store.doc();
+      const id = treble()[0].id;
+      store.selectNote(id);
+      store.selectRepeat();
+      store.toggleRepeatTool();
+      store.chooseKind('whole');
+      store.toggleDotted();
+      store.toggleAccidental('sharp');
+      expect(store.placeNote('bass', 0, 0)).toBe(false);
+      expect(store.moveTo(id, 'treble', 960, 3)).toBe(false);
+      store.removeSelected();
+      store.removeRepeat();
+      store.toggleTieSelected();
+      store.toggleSlurTool();
+      store.finishSlur(treble()[1].id);
+      store.slurSelectedTo(treble()[1].id);
+      store.removeSlurFromSelected();
+      store.shiftSelected(1);
+      store.nudgeSelected(480);
+      store.undo();
+      store.redo();
+      store.rename('Other');
+      store.setBpm(150);
+      store.setBars(9);
+      store.setTimeSignature(3, 4);
+      store.setPickup(480);
+      store.setKeySignature(-3);
+      store.setVoice(1);
+      store.toggleAccidental('natural');
+      store.toggleDynamic('f');
+      store.toggleHairpinTool('crescendo');
+      store.finishHairpin(treble()[1].id);
+      store.removeHairpinFromSelected();
+      store.toggleArpeggioSelected();
+      expect(store.voice()).toBe(0);
+      expect(store.hairpinTool()).toBeNull();
+      expect(store.doc()).toBe(before);
+      expect(store.selectedNoteId()).toBeNull();
+      expect(store.repeatSelected()).toBe(false);
+      expect(store.repeatTool()).toBe(false);
+      expect(store.kind()).toBe('quarter');
+      expect(TestBed.inject(ToastService).toasts()).toHaveLength(0);
+    });
+
+    it('still plays the score', async () => {
+      await store.togglePlay();
+      expect(mock.names()).toContain('playScore');
+    });
+
+    it('can be edited again, with the history kept', () => {
+      store.setEditMode(true);
+      store.undo();
+      expect(store.doc()!.repeat_bar).toBeNull();
+    });
+  });
+
+  it('opens another score in read mode, and a new one ready to be written', async () => {
+    await store.select('s2');
+    expect(store.editMode()).toBe(false);
+    await store.create();
+    expect(store.editMode()).toBe(true);
+    store.reset();
+    expect(store.editMode()).toBe(false);
   });
 
   it('places a note of the current value on a line of a staff and selects it', () => {
@@ -594,37 +677,75 @@ describe('ScoreStore', () => {
     expect(mock.argsOf('seekMidiPlayback')).toEqual([9000]);
   });
 
-  it('slurs the selected note to the next one, or to a note shift-clicked, and takes the slur away', () => {
+  it('starts a slur at the selected note and ends it at the note given, letting go of the selection', () => {
     for (let i = 0; i < 4; i++) store.placeNote('treble', i * 480, i);
-    const [a, b, c, d] = treble().map((n) => n.id);
+    const [a, , c, d] = treble().map((n) => n.id);
     store.selectNote(a);
-    store.toggleSlurSelected();
-    expect(store.doc()!.slurs.map((s) => [s.from, s.to])).toEqual([[a, b]]);
-    expect(store.selectedStartsSlur()).toBe(true);
-    store.slurSelectedTo(d);
-    expect(store.doc()!.slurs.map((s) => [s.from, s.to])).toEqual([[a, b], [a, d]]);
-    store.toggleSlurSelected(); // takes away the shortest one that starts at a
+    store.toggleSlurTool();
+    expect(store.slurTool()).toBe(true);
+    expect(store.doc()!.slurs).toEqual([]); // nothing is slurred yet
+    store.finishSlur(d); // not just the next note
     expect(store.doc()!.slurs.map((s) => [s.from, s.to])).toEqual([[a, d]]);
-    store.slurSelectedTo(d); // the same pair again
+    expect(store.slurTool()).toBe(false);
+    // Choosing the value of the notes in between leaves the first one alone.
+    expect(store.selectedNoteId()).toBeNull();
+    store.chooseKind('eighth');
+    expect(treble()[0].duration_ticks).toBe(480);
+
+    store.selectNote(a);
+    expect(store.selectedStartsSlur()).toBe(true);
+    store.slurSelectedTo(c); // shift+click, which keeps the selection
+    expect(store.selectedNoteId()).toBe(a);
+    store.removeSlurFromSelected(); // the shortest one that starts at a
+    expect(store.doc()!.slurs.map((s) => [s.from, s.to])).toEqual([[a, d]]);
+    store.toggleSlurTool();
+    store.finishSlur(d); // the same pair again takes it away
     expect(store.doc()!.slurs).toEqual([]);
-    expect(store.selectedStartsSlur()).toBe(false);
     store.undo();
-    expect(store.doc()!.slurs).toHaveLength(1);
-    store.selectNote(c);
-    store.slurSelectedTo(c); // not to itself
     expect(store.doc()!.slurs).toHaveLength(1);
   });
 
-  it('says so when there is no note to slur to, and drops a slur whose note is removed', () => {
+  it('lets go of a started slur when pressed again, on its own note, and when anything else happens', () => {
+    for (let i = 0; i < 3; i++) store.placeNote('treble', i * 480, i);
+    const [a, b] = treble().map((n) => n.id);
+    store.toggleSlurTool(); // the note just placed is selected
+    expect(store.slurTool()).toBe(true);
+    const start = () => {
+      store.selectNote(a);
+      if (!store.slurTool()) store.toggleSlurTool();
+      expect(store.slurTool()).toBe(true);
+    };
+    start();
+    store.toggleSlurTool();
+    expect(store.slurTool()).toBe(false);
+    start();
+    store.finishSlur(a);
+    expect(store.slurTool()).toBe(false);
+    expect(store.selectedNoteId()).toBe(a);
+    start();
+    store.selectNote(a); // the focus coming back to the same note
+    expect(store.slurTool()).toBe(true);
+    for (const other of [() => store.selectNote(b), () => store.selectNote(null), () => store.toggleRepeatTool(), () => store.shiftSelected(1), () => store.undo(), () => store.setEditMode(false)]) {
+      store.setEditMode(true);
+      store.clearRepeat();
+      start();
+      other();
+      expect(store.slurTool(), String(other)).toBe(false);
+    }
+    expect(store.doc()!.slurs).toEqual([]);
+    store.setEditMode(true);
+    store.selectNote(null);
+    store.toggleSlurTool(); // nothing to start it from
+    expect(store.slurTool()).toBe(false);
+  });
+
+  it('drops a slur whose note is removed', () => {
     store.placeNote('treble', 0, 0);
     store.placeNote('treble', 480, 1);
     const [a, b] = treble().map((n) => n.id);
-    store.selectNote(b);
-    store.toggleSlurSelected();
-    expect(store.doc()!.slurs).toEqual([]);
-    expect(TestBed.inject(ToastService).toasts().at(-1)?.message).toContain('no next note');
     store.selectNote(a);
-    store.toggleSlurSelected();
+    store.toggleSlurTool();
+    store.finishSlur(b);
     expect(store.doc()!.slurs).toHaveLength(1);
     store.selectNote(b);
     store.removeSelected();
@@ -635,8 +756,10 @@ describe('ScoreStore', () => {
     store.placeNote('treble', 0, 0);
     store.placeNote('bass', 480, 0);
     store.selectNote(treble()[0].id);
-    store.slurSelectedTo(bass()[0].id);
+    store.toggleSlurTool();
+    store.finishSlur(bass()[0].id);
     expect(store.doc()!.slurs).toEqual([]);
+    expect(store.slurTool()).toBe(true); // it keeps waiting for a note it can reach
     expect(TestBed.inject(ToastService).toasts().at(-1)?.message).toContain('same hand');
   });
 
@@ -644,7 +767,7 @@ describe('ScoreStore', () => {
     store.placeNote('treble', 0, 0);
     store.placeNote('treble', 480, 1);
     store.selectNote(treble()[0].id);
-    store.toggleSlurSelected();
+    store.slurSelectedTo(treble()[1].id);
     await vi.advanceTimersByTimeAsync(500);
     expect(saved.at(-1)!.slurs).toHaveLength(1);
   });
@@ -652,6 +775,73 @@ describe('ScoreStore', () => {
   it('plays even an empty score (the play button is what stays disabled)', async () => {
     await store.togglePlay();
     expect(mock.count('playScore')).toBe(1);
+  });
+
+  describe('voices, the key and expression', () => {
+    it('writes in the chosen voice, over the rhythm of the other one', () => {
+      store.setKind('half');
+      store.placeNote('treble', 0, 0);
+      store.setKind('eighth');
+      expect(store.placeNote('treble', 0, 7)).toBe(true); // the same tick: a chord, which takes the half note's value
+      expect(treble().map((n) => n.duration_ticks)).toEqual([960, 960]);
+      store.setVoice(1);
+      expect(store.placeNote('treble', 240, 4)).toBe(true);
+      expect(treble().at(-1)).toMatchObject({ tick: 240, duration_ticks: 240, voice: 1 });
+    });
+
+    it('takes the voice of a clicked note, and moves it when another voice is chosen', () => {
+      store.placeNote('treble', 0, 0);
+      store.setVoice(1);
+      // The note was only placed: choosing the voice is for the next ones.
+      expect(treble()[0].voice).toBe(0);
+      store.selectNote(treble()[0].id);
+      expect(store.voice()).toBe(0);
+      store.setVoice(1);
+      expect(treble()[0].voice).toBe(1);
+    });
+
+    it('places notes in the key, or with the sign that was chosen', () => {
+      store.setKeySignature(-3);
+      store.placeNote('treble', 0, 4);
+      store.selectNote(null); // like the sharp and flat buttons, natural also changes a selected note
+      store.toggleAccidental('natural');
+      store.placeNote('treble', 480, 4);
+      expect(treble().map((n) => n.key)).toEqual([70, 71]);
+    });
+
+    it('puts a mark where the selected note starts, and takes it away', () => {
+      store.placeNote('treble', 480, 0);
+      store.toggleDynamic('f');
+      expect(store.doc()!.dynamics).toEqual([{ tick: 480, level: 'f' }]);
+      expect(store.selectedDynamic()).toBe('f');
+      store.toggleDynamic('f');
+      expect(store.doc()!.dynamics).toEqual([]);
+    });
+
+    it('makes a hairpin from the selected note to the one clicked, and only one tool waits at a time', () => {
+      store.placeNote('treble', 0, 0);
+      store.placeNote('treble', 480, 1);
+      store.selectNote(treble()[0].id);
+      store.toggleSlurTool();
+      store.toggleHairpinTool('crescendo');
+      expect(store.slurTool()).toBe(false);
+      expect(store.pendingRange()).toBe(true);
+      store.finishHairpin(treble()[1].id);
+      expect(store.doc()!.hairpins).toEqual([{ from: 0, to: 960, kind: 'crescendo' }]);
+      expect(store.pendingRange()).toBe(false);
+      store.selectNote(treble()[1].id);
+      expect(store.selectedHairpin()?.kind).toBe('crescendo');
+      store.removeHairpinFromSelected();
+      expect(store.doc()!.hairpins).toEqual([]);
+    });
+
+    it('rolls the chord of the selected note', () => {
+      store.placeNote('treble', 0, 0);
+      expect(store.selectedChord()).toBeNull();
+      store.placeNote('treble', 0, 2);
+      store.toggleArpeggioSelected();
+      expect(treble().every((n) => n.arpeggio)).toBe(true);
+    });
   });
 
   describe('picking scores for one PDF', () => {

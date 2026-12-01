@@ -105,11 +105,12 @@ export class App implements OnInit {
   }
 
   /**
-   * Score editor shortcuts; returns whether the key was handled.
+   * Score editor shortcuts; returns whether the key was handled. In read mode only Space works.
    * Space plays/pauses, Ctrl+Z / Ctrl+Y undo and redo, 1-5 choose a note value (and give it to the
    * selected note), . dots or undots it, # and b sharpen and flatten, Delete removes the selected note, T ties it, L
-   * slurs it to the next note (or takes that slur away), Up and Down move it a line or space (Shift: an octave), Left and
-   * Right a grid step, Esc deselects it (and lets go of the repeat sign). Delete also removes a selected repeat sign. Shift+click on another note of the same hand slurs the selected note to it.
+   * starts a slur at it (the next note clicked ends it), Up and Down move it a line or space (Shift: an octave), Left and
+   * Right a grid step, Esc lets go of a started slur, or else deselects the note (and lets go of the repeat sign).
+   * Delete also removes a selected repeat sign. Shift+click on another note of the same hand slurs the selected note to it.
    */
   private scoreKey(ev: KeyboardEvent, target: HTMLElement | null): boolean {
     const s = this.scores;
@@ -117,17 +118,18 @@ export class App implements OnInit {
     const key = ev.key.toLowerCase();
     const arrow = ev.key.startsWith('Arrow');
     if (ev.repeat && !arrow) return false;
+    if (ev.code === 'Space' && !ev.ctrlKey && !ev.altKey) {
+      if (target?.tagName === 'BUTTON') return false;
+      void s.togglePlay();
+      return true;
+    }
+    if (!s.editMode()) return false;
     if (ev.ctrlKey && !ev.altKey && (key === 'z' || key === 'y')) {
       if (key === 'y' || ev.shiftKey) s.redo();
       else s.undo();
       return true;
     }
     if (ev.ctrlKey || ev.altKey) return false;
-    if (ev.code === 'Space') {
-      if (target?.tagName === 'BUTTON') return false;
-      void s.togglePlay();
-      return true;
-    }
     const kinds = { '1': 'whole', '2': 'half', '3': 'quarter', '4': 'eighth', '5': 'sixteenth' } as const;
     if (key in kinds) {
       s.chooseKind(kinds[key as keyof typeof kinds]);
@@ -138,11 +140,18 @@ export class App implements OnInit {
       return true;
     }
     if (key === 't') s.toggleTieSelected();
-    else if (key === 'l') s.toggleSlurSelected();
+    else if (key === 'a') s.toggleArpeggioSelected();
+    else if (key === 'v') s.setVoice(1 - s.voice());
+    else if (ev.key === '<') s.toggleHairpinTool('crescendo');
+    else if (ev.key === '>') s.toggleHairpinTool('diminuendo');
+    else if (key === 'l') s.toggleSlurTool();
     else if (ev.key === '#') s.toggleAccidental('sharp');
     else if (key === 'b') s.toggleAccidental('flat');
+    else if (key === 'n') s.toggleAccidental('natural');
     else if (ev.key === 'Escape') {
-      s.selectNote(null);
+      // A started slur or hairpin is let go first; the note stays selected.
+      if (s.pendingRange()) s.releaseRange();
+      else s.selectNote(null);
       s.clearRepeat();
     } else if (s.repeatSelected() && (ev.key === 'Delete' || ev.key === 'Backspace')) s.removeRepeat();
     else {
@@ -151,7 +160,7 @@ export class App implements OnInit {
       if (ev.key === 'Delete' || ev.key === 'Backspace') s.removeSelected();
       else if (ev.key === 'ArrowUp' || ev.key === 'ArrowDown') s.shiftSelected((ev.key === 'ArrowUp' ? 1 : -1) * (ev.shiftKey ? 7 : 1));
       else if (arrow) {
-        const grid = gridTicks(notatedValue(sel.note.duration_ticks)?.kind ?? 'quarter');
+        const grid = gridTicks(notatedValue(sel.note.duration_ticks)?.kind ?? 'quarter', s.doc() ?? undefined);
         s.nudgeSelected((ev.key === 'ArrowLeft' ? -1 : 1) * grid);
       } else return false;
     }

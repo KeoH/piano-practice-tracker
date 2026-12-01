@@ -11,7 +11,6 @@ import {
   ledgerSteps,
   moveNote,
   msToTicks,
-  nextSlurTarget,
   newScore,
   noteCount,
   notatedValue,
@@ -42,7 +41,7 @@ import {
   slurLinks,
   tieLinks,
   toggleSlur,
-  toggleSlurFrom,
+  removeSlurFrom,
   toggleTie,
   staffStep,
   ticksToMs,
@@ -58,7 +57,7 @@ const G4 = 67;
 const C2 = 36;
 
 function note(id: string, tick: number, duration: number, key = C4, accidental: ScoreNoteDto['accidental'] = null, tie = false): ScoreNoteDto {
-  return { id, tick, duration_ticks: duration, key, accidental, tie };
+  return { id, tick, duration_ticks: duration, key, accidental, tie, arpeggio: false, voice: 0 };
 }
 
 function score(treble: ScoreNoteDto[] = [], bass: ScoreNoteDto[] = [], extra: Partial<ScoreDto> = {}): ScoreDto {
@@ -740,18 +739,12 @@ describe('slurs', () => {
     expect(validateScore(s)).toEqual([]);
   });
 
-  it('the slur key slurs to the next note, or takes away the shortest slur that starts at the note', () => {
-    let s = toggleSlurFrom(phrase(), 'b', 's1')!;
-    expect(s.slurs).toEqual([{ id: 's1', from: 'b', to: 'c' }]);
+  it('takes away the shortest slur that starts at a note', () => {
+    let s = toggleSlur(phrase(), 'b', 'c', 's1')!;
     s = toggleSlur(s, 'b', 'd', 's2')!;
-    s = toggleSlurFrom(s, 'b', 'ignored')!; // removes b→c, the shortest
+    s = removeSlurFrom(s, 'b')!; // removes b→c, the shortest
     expect(s.slurs).toEqual([{ id: 's2', from: 'b', to: 'd' }]);
-    expect(toggleSlurFrom(phrase(), 'd', 's9')).toBeNull(); // nothing follows
-  });
-
-  it('goes to the note of the next onset closest in pitch', () => {
-    const s = score([note('a', 0, Q, 60), note('b', Q, Q, 55), note('c', Q, Q, 64)]);
-    expect(nextSlurTarget(s, 'a')!.id).toBe('c');
+    expect(removeSlurFrom(s, 'd')).toBeNull(); // nothing starts there
   });
 
   it('is dropped with a note that goes, a note that changes hand or one that moves before the other', () => {

@@ -306,3 +306,13 @@ Open questions: none (all four were answered: one fragment, own tempo that adapt
 - [x] **20.5. Sidebar:** a collection filter next to the search, `+` for a new collection (chosen so its name can be typed at once), rename and delete of the chosen one; scores counted on each piece.
 - [x] **20.6. Order and PDF of a piece (schema v9):** `scores.piece_position`, `reorder_piece_scores`, up / down buttons on each score of the piece, and "Export scores (PDF)" in the piece: one PDF with the piece's title, composer and notes first and then its scores in order (no takes, no fragments).
 - [ ] **20.7. Manual check with `npm run tauri dev`:** write a score, "New piece from this score" in its header and see it in Repertoire; add a second score to the same piece; make two collections, put a piece in both, filter by each, rename and delete one (the pieces stay); delete a piece (its scores stay in Scores); move scores up and down and export the PDF (intro first, order kept, a long note spills onto a second page); open a v7 vault (it migrates to v9).
+
+## Phase 21: Richer Notation
+No schema change: the new fields are in `scores.data_json` (and in the frozen copies of melodies) with defaults.
+- [x] **21.1. Compound meters:** 6/8, 9/8 and 12/8 with a dotted-quarter beat (beams, beat guides, dotted rests, eighth snap grid, pickups counted in eighths, tempo as dotted quarters on screen, in the list and in the PDF).
+- [x] **21.2. Key signatures** of up to five sharps or flats: drawn on every system, accidentals drawn against them, notes placed in the key, a natural tool.
+- [x] **21.3. Dynamics, hairpins and arpeggios**, drawn on screen and in the PDF and heard (MIDI velocities and rolled chords), mirrored in the challenge mapping.
+- [x] **21.4. Two voices per staff:** model and validation on both sides, merging of unisons in the MIDI, stems, beams, rests, collisions, ties and slurs, and the voice selector in the editor.
+- [ ] **21.5. Manual check with `npm run tauri dev`** (checked so far: unit tests, a PDF of a seven-bar 6/8 excerpt with all of it, and the editor in headless Chrome with a simulated IPC): write the excerpt by hand; listen to the dynamics, the hairpins and the arpeggio; play it as a challenge and check the notation is shown; check the dynamic marks and the new glyphs in WebKitGTK.
+
+Not supported: free text (such as *espressivo*), lines that follow a voice from one staff to the other, a composer / arranger field, more than two voices, signatures of six or seven accidentals.

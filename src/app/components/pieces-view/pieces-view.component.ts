@@ -8,6 +8,7 @@ import type { MidiNotesDto, PieceTakeDto } from '../../core/models';
 import { NavStore } from '../../core/nav.store';
 import { PieceStore } from '../../core/piece.store';
 import { PlaybackStore } from '../../core/playback.store';
+import { isCompound, shownTempo } from '../../core/score';
 import { ScoreStore } from '../../core/score.store';
 import { SessionStore } from '../../core/session.store';
 import { TauriApiService } from '../../core/tauri-api.service';
@@ -50,6 +51,8 @@ export class PiecesViewComponent {
   private readonly exporter = inject(ExportService);
 
   protected readonly formatMs = formatMs;
+  protected readonly isCompound = isCompound;
+  protected readonly shownTempo = shownTempo;
 
   /** Notes per file, for the mini piano rolls. */
   protected readonly notes = signal<Record<string, MidiNotesDto>>({});

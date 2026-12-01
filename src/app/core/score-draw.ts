@@ -1,12 +1,15 @@
-import type { Accidental, ScoreDto, ScoreNoteDto } from './models';
+import type { Accidental, DynamicLevel, ScoreDto, ScoreNoteDto } from './models';
 import {
   type ScoreLayout,
   type RestShape,
   type StaffBox,
   type SystemBox,
+  KEY_SIGN_W,
   LINE_SPACING,
   STEP_PX,
+  keySignatureWidth,
   noteX,
+  isDottedRest,
   restShape,
   systemAt,
   xOfTick,
@@ -15,12 +18,16 @@ import {
 import {
   type StaffName,
   STAFF_NAMES,
+  alterOf,
   barLabel,
   barOf,
   barSpanAt,
   barSpans,
   barTicks,
+  beatLength,
+  keyAlter,
   ledgerSteps,
+  letterAt,
   missingTicks,
   noteEnd,
   notatedValue,
@@ -30,7 +37,9 @@ import {
   staffNotes,
   staffStep,
   tieLinks,
+  twoVoiceBars,
   withRests,
+  VOICES,
 } from './score';
 
 /*
@@ -38,9 +47,10 @@ import {
  * furniture of each system (bar lines, repeat sign). Pure functions of `(score, layout)`, so the editor's SVG
  * and the PDF export draw exactly the same thing, and the rules (beaming above all) can be tested without a DOM.
  *
- * Order inside a staff matters: chords are found first, then grouped under beams, then their stems are fixed
- * (every chord of a group shares one direction and its stem runs to the beam), then the beams are placed, and
- * only then do ties and slurs hang off the final stems.
+ * Order inside a staff matters: chords are found first (voice by voice), the voices that would collide are moved
+ * apart, chords are grouped under beams, then their stems are fixed (every chord of a group shares one direction
+ * and its stem runs to the beam), then the beams are placed, and only then do ties and slurs hang off the final
+ * stems.
  */
 
 /** Stem length of a note without a beam, and the shortest stem a beam may leave a notehead. */
@@ -54,12 +64,17 @@ const MAX_BEAM_SLOPE = 0.15;
 const STUB = 9;
 /** Stems stand `STEM_DX` from the centre of the notehead. */
 const STEM_DX = 5.7;
+/** How far a notehead goes aside to clear another: a head's width. */
+const HEAD_DX = 11.6;
 
 export type NoteKind = 'whole' | 'half' | 'quarter' | 'eighth' | 'sixteenth';
 
 export interface NoteDraw {
   id: string;
   staff: StaffName;
+  voice: number;
+  /** Its bar has two voices on this staff, so stems, ties and slurs follow the voice. */
+  split: boolean;
   /** Centre of the notehead (moved aside when it is a second in a chord). */
   x: number;
   y: number;
@@ -87,6 +102,24 @@ export interface NoteDraw {
   dotY: number;
 }
 
+/** The wavy line before a rolled chord. */
+export interface ArpeggioDraw {
+  key: string;
+  ids: string[];
+  tick: number;
+  d: string;
+}
+
+/** A dynamic mark between the staves, centred on `x`, its baseline at `y`. */
+export interface DynamicDraw {
+  key: string;
+  tick: number;
+  system: number;
+  x: number;
+  y: number;
+  level: DynamicLevel;
+}
+
 /** A beam: a thick line between two stems (its centre line). */
 export interface BeamDraw {
   key: string;
@@ -108,8 +141,11 @@ export interface CurveDraw {
 export interface RestDraw {
   key: string;
   staff: StaffName;
+  voice: number;
+  /** The staff the rest is drawn against (moved aside in a bar with two voices). */
   box: StaffBox;
   shape: RestShape;
+  dotted: boolean;
   x: number;
   tick: number;
 }
@@ -143,7 +179,7 @@ export interface SystemView {
 
 /** Beat lines inside the bars (the bar lines are drawn apart); beats are counted from where a whole bar would start. */
 export function beatTicks(d: ScoreDto): number[] {
-  const beat = 1920 / d.beat_unit;
+  const beat = beatLength(d);
   const lead = missingTicks(d);
   const bar = barTicks(d);
   const out: number[] = [];
@@ -179,7 +215,33 @@ export function clefOrigin(box: StaffBox, staff: StaffName): { x: number; y: num
   return { x: 9, y: staff === 'treble' ? box.bottom + 1 : box.bottom - 3 * LINE_SPACING + 25.8 };
 }
 
-export const TIME_SIG_X = 58;
+/** Where the digits of the time signature are centred, after the key signature. */
+export function timeSigX(d: Pick<ScoreDto, 'key_fifths'>): number {
+  return 58 + keySignatureWidth(d.key_fifths);
+}
+
+/** Where the first sign of a key signature is drawn, right of the clef. */
+const KEY_SIG_X = 42;
+/** The steps of the treble staff the signs of a signature sit on, in order; the bass staff has them two lower. */
+const SHARP_STEPS = [8, 5, 9, 6, 3] as const;
+const FLAT_STEPS = [4, 7, 3, 6, 2] as const;
+
+export interface KeySignDraw {
+  key: string;
+  kind: 'sharp' | 'flat';
+  /** Origin of the glyph, like that of the accidental of a note on that line or space. */
+  x: number;
+  y: number;
+}
+
+/** The sharps or flats a system starts with, on both staves. */
+export function drawKeySignature(d: Pick<ScoreDto, 'key_fifths'>, sys: SystemBox): KeySignDraw[] {
+  const kind = d.key_fifths > 0 ? 'sharp' : 'flat';
+  const steps = (d.key_fifths > 0 ? SHARP_STEPS : FLAT_STEPS).slice(0, Math.abs(d.key_fifths));
+  return STAFF_NAMES.flatMap((staff) =>
+    steps.map((step, i) => ({ key: `${staff}-${i}`, kind: kind as KeySignDraw['kind'], x: KEY_SIG_X + i * KEY_SIGN_W, y: yOfStep(sys, staff, staff === 'treble' ? step : step - 2) + 5 })),
+  );
+}
 
 // ----------------------------------------------------------------------------------------------
 // Notes and beams
@@ -187,6 +249,9 @@ export const TIME_SIG_X = 58;
 
 interface Chord {
   notes: ScoreNoteDto[];
+  voice: number;
+  /** The direction its bar forces on it (two voices), or `null` when it follows its pitch. */
+  forced: boolean | null;
   tick: number;
   end: number;
   kind: NoteKind;
@@ -250,14 +315,29 @@ function beamLine(group: Chord[], staff: StaffName, up: boolean): (x: number) =>
   return (x) => tip[0] + shift + slope * (x - xs[0]);
 }
 
+/**
+ * Whether the heads of two chords that start together would sit on top of each other: a second or closer. A
+ * unison of two like heads (both filled or both hollow, the same key) is written as one head and may stay.
+ */
+function collide(a: Chord, b: Chord, staff: StaffName): boolean {
+  const hollow = (c: Chord) => c.kind === 'whole' || c.kind === 'half';
+  return a.notes.some((m) =>
+    b.notes.some((n) => {
+      const apart = Math.abs(staffStep(staff, m.key, m.accidental) - staffStep(staff, n.key, n.accidental));
+      return apart === 1 || (apart === 0 && (m.key !== n.key || hollow(a) !== hollow(b) || a.kind === 'whole'));
+    }),
+  );
+}
+
 /** Every chord of a staff, in order, with where it is and how long. */
 function chordsOf(d: ScoreDto, l: ScoreLayout, staff: StaffName): Chord[] {
   const byTick = new Map<string, ScoreNoteDto[]>();
   for (const n of staffNotes(d, staff)) {
-    const key = `${n.tick}:${n.duration_ticks}`;
+    const key = `${n.voice}:${n.tick}:${n.duration_ticks}`;
     byTick.set(key, [...(byTick.get(key) ?? []), n]);
   }
-  const beat = 1920 / d.beat_unit;
+  const split = twoVoiceBars(d, staff);
+  const beat = beatLength(d);
   const out: Chord[] = [];
   for (const notes of byTick.values()) {
     const first = notes[0];
@@ -272,6 +352,8 @@ function chordsOf(d: ScoreDto, l: ScoreLayout, staff: StaffName): Chord[] {
     const beatStart = origin + Math.floor((first.tick - origin) / beat) * beat;
     out.push({
       notes,
+      voice: first.voice,
+      forced: split.has(barOf(d, first.tick)) ? first.voice === 0 : null,
       tick: first.tick,
       end: noteEnd(first),
       kind,
@@ -286,18 +368,23 @@ function chordsOf(d: ScoreDto, l: ScoreLayout, staff: StaffName): Chord[] {
       inBeat: noteEnd(first) <= beatStart + beat,
     });
   }
-  return out.sort((a, b) => a.tick - b.tick);
+  out.sort((a, b) => a.tick - b.tick || a.voice - b.voice);
+  // Where the two voices would run into each other, the second one moves right.
+  for (const second of out.filter((c) => c.voice === 1)) {
+    if (out.some((first) => first.voice === 0 && first.tick === second.tick && collide(first, second, staff))) second.baseX += HEAD_DX;
+  }
+  return out;
 }
 
 /** The accidental drawn before each note of a staff. */
 function accidentalSigns(d: ScoreDto, staff: StaffName): Map<string, Accidental | 'natural' | null> {
   const notes = staffNotes(d, staff);
   const continuations = new Set(tieLinks(notes).map((t) => t.to.id));
-  // An accidental lasts until the end of the bar for the notes on its line or space, so a plain note after
-  // an altered one on the same step needs a natural sign; the note a tie carries over keeps the accidental
-  // it was tied with and shows none.
+  // A line or space sounds as the key signature says until a sign changes it, up to the end of the bar. A note
+  // that sounds otherwise shows its sign (an altered note after a sign shows it again); the note a tie carries
+  // over keeps the accidental it was tied with and shows none.
   const signs = new Map<string, Accidental | 'natural' | null>();
-  const altered = new Map<number, Accidental>();
+  const altered = new Map<number, number>(); // step -> what the last sign of the bar left it at
   let barIndex = -1;
   for (const n of notes) {
     const step = staffStep(staff, n.key, n.accidental);
@@ -305,74 +392,125 @@ function accidentalSigns(d: ScoreDto, staff: StaffName): Map<string, Accidental 
       barIndex = barOf(d, n.tick);
       altered.clear();
     }
-    let drawn: Accidental | 'natural' | null = n.accidental;
-    if (continuations.has(n.id)) drawn = null;
-    else if (n.accidental) altered.set(step, n.accidental);
-    else if (altered.delete(step)) drawn = 'natural';
+    let drawn: Accidental | 'natural' | null = null;
+    if (!continuations.has(n.id)) {
+      const alter = alterOf(n.accidental);
+      const inBar = altered.get(step);
+      const expected = inBar ?? keyAlter(d.key_fifths, letterAt(staff, step));
+      if (alter !== expected || (alter !== 0 && inBar !== undefined)) {
+        drawn = n.accidental ?? 'natural';
+        altered.set(step, alter);
+      }
+    }
     signs.set(n.id, drawn);
   }
   return signs;
 }
 
-/** Noteheads, stems and beams of the whole score. */
-export function drawNotes(d: ScoreDto, l: ScoreLayout): { notes: NoteDraw[]; beams: BeamDraw[] } {
+/** Which heads of a chord go to the other side of the stem: a head that touches the previous one (a second). */
+function headSides(chord: Chord, staff: StaffName, up: boolean): Map<string, boolean> {
+  const order = [...chord.notes].sort((a, b) => staffStep(staff, a.key, a.accidental) - staffStep(staff, b.key, b.accidental));
+  if (!up) order.reverse();
+  const side = new Map<string, boolean>();
+  let prevStep: number | null = null;
+  let prevShifted = false;
+  for (const n of order) {
+    const step = staffStep(staff, n.key, n.accidental);
+    const shifted: boolean = prevStep !== null && Math.abs(step - prevStep) <= 1 && !prevShifted;
+    side.set(n.id, shifted);
+    prevStep = step;
+    prevShifted = shifted;
+  }
+  return side;
+}
+
+/** The signs standing before the notes of one tick, of both voices. */
+interface SignColumns {
+  /** Where the column next to the heads is drawn. */
+  x: number;
+  /** The column of each note that shows a sign, 0 being the one next to the heads, and how many there are. */
+  column: Map<string, number>;
+  count: number;
+}
+
+/** The accidentals of each tick stack leftwards when the notes are too close for one column. */
+function accidentalColumns(
+  chords: readonly Chord[],
+  staff: StaffName,
+  signs: ReadonlyMap<string, Accidental | 'natural' | null>,
+  reachesLeft: (c: Chord) => boolean,
+): Map<number, SignColumns> {
+  const byTick = new Map<number, Chord[]>();
+  for (const c of chords) byTick.set(c.tick, [...(byTick.get(c.tick) ?? []), c]);
+  const out = new Map<number, SignColumns>();
+  for (const [tick, together] of byTick) {
+    const stepOf = (n: ScoreNoteDto) => staffStep(staff, n.key, n.accidental);
+    const marked = together.flatMap((c) => c.notes).filter((n) => signs.get(n.id)).sort((a, b) => stepOf(b) - stepOf(a));
+    const columns: { step: number; sign: string }[][] = [];
+    const column = new Map<string, number>();
+    for (const n of marked) {
+      const step = stepOf(n);
+      const sign = signs.get(n.id)!;
+      // Two voices on the same line with the same sign share it.
+      let col = columns.findIndex((taken) => taken.every((t) => Math.abs(t.step - step) >= 6 || (t.step === step && t.sign === sign)));
+      if (col < 0) col = columns.push([]) - 1;
+      columns[col].push({ step, sign });
+      column.set(n.id, col);
+    }
+    const x = Math.min(...together.map((c) => c.baseX - (reachesLeft(c) ? HEAD_DX : 0))) - 20;
+    out.set(tick, { x, column, count: columns.length });
+  }
+  return out;
+}
+
+/** Noteheads, stems, beams and arpeggio lines of the whole score. */
+export function drawNotes(d: ScoreDto, l: ScoreLayout): { notes: NoteDraw[]; beams: BeamDraw[]; arpeggios: ArpeggioDraw[] } {
   const notesOut: NoteDraw[] = [];
   const beams: BeamDraw[] = [];
+  const arpeggios: ArpeggioDraw[] = [];
   for (const staff of STAFF_NAMES) {
     const signs = accidentalSigns(d, staff);
     const chords = chordsOf(d, l, staff);
-    const groups = beamGroups(chords);
+    // A beam joins notes of one voice only.
+    const groups = VOICES.flatMap((voice) => beamGroups(chords.filter((c) => c.voice === voice)));
 
     // Beams first: they decide the direction and the tip of the stems of their chords.
     const grouped = new Map<Chord, { up: boolean; line: (x: number) => number }>();
     for (const group of groups) {
       const low = Math.min(...group.map((c) => c.low));
       const high = Math.max(...group.map((c) => c.high));
-      const up = stemsUp(low, high);
+      const up = group[0].forced ?? stemsUp(low, high);
       const line = beamLine(group, staff, up);
       for (const c of group) grouped.set(c, { up, line });
       beams.push(...beamsOf(group, staff, up, line));
     }
+
+    // The stem goes the way of the beam, of the voice, or of the note that is farthest from the middle line.
+    const upOf = (c: Chord) => grouped.get(c)?.up ?? c.forced ?? stemsUp(c.low, c.high);
+    const heads = new Map(chords.map((c) => [c, headSides(c, staff, upOf(c))]));
+    const signColumns = accidentalColumns(chords, staff, signs, (c) => !upOf(c) && [...heads.get(c)!.values()].some(Boolean));
 
     for (const chord of chords) {
       const beam = grouped.get(chord);
       const { notes, sys, baseX } = chord;
       const mid = sys.staves[staff].top + 2 * LINE_SPACING;
       const kind = chord.kind;
-      // The stem goes the way of the note that is farthest from the middle line (down when level).
-      const up = beam ? beam.up : stemsUp(chord.low, chord.high);
+      const up = upOf(chord);
       const hasStem = kind !== 'whole';
       const stemX = up ? baseX + STEM_DX : baseX - STEM_DX;
       const stemBase = up ? chord.bottom : chord.top;
       const stemEnd = beam ? beam.line(stemX) : up ? Math.min(chord.top - NOTE_STEM, mid) : Math.max(chord.bottom + NOTE_STEM, mid);
-
-      // Seconds: a head that touches the previous one goes to the other side of the stem.
-      const order = [...notes].sort((a, b) => staffStep(staff, a.key, a.accidental) - staffStep(staff, b.key, b.accidental));
-      if (!up) order.reverse();
-      const side = new Map<string, boolean>();
-      let prevStep: number | null = null;
-      let prevShifted = false;
-      for (const n of order) {
-        const step = staffStep(staff, n.key, n.accidental);
-        const shifted: boolean = prevStep !== null && Math.abs(step - prevStep) <= 1 && !prevShifted;
-        side.set(n.id, shifted);
-        prevStep = step;
-        prevShifted = shifted;
-      }
+      const side = heads.get(chord)!;
       const anyShifted = [...side.values()].some(Boolean);
-      const shiftX = (up ? 1 : -1) * 11.6;
-      const rightmost = baseX + (up && anyShifted ? 11.6 : 0);
+      const shiftX = (up ? 1 : -1) * HEAD_DX;
+      // The dots of every voice go right of all the heads of their tick.
+      const rightmost = Math.max(...chords.filter((c) => c.tick === chord.tick).map((c) => c.baseX + (upOf(c) && [...heads.get(c)!.values()].some(Boolean) ? HEAD_DX : 0)));
+      const signsAt = signColumns.get(chord.tick)!;
 
-      // Accidentals stack leftwards when the notes are too close for one column.
-      const marked = [...notes].filter((n) => signs.get(n.id)).sort((a, b) => staffStep(staff, b.key, b.accidental) - staffStep(staff, a.key, a.accidental));
-      const columns: number[][] = [];
-      const columnOf = new Map<string, number>();
-      for (const n of marked) {
-        const step = staffStep(staff, n.key, n.accidental);
-        let col = columns.findIndex((steps) => steps.every((t) => Math.abs(t - step) >= 6));
-        if (col < 0) col = columns.push([]) - 1;
-        columns[col].push(step);
-        columnOf.set(n.id, col);
+      if (notes.length >= 2 && notes.some((n) => n.arpeggio)) {
+        // Left of the heads and of whatever sign stands before them.
+        const x = signsAt.count ? signsAt.x - (signsAt.count - 1) * 11 - 5 : signsAt.x + 8;
+        arpeggios.push({ key: `arp-${notes[0].id}`, ids: notes.map((n) => n.id), tick: chord.tick, d: wavePath(x, chord.top - 5, chord.bottom + 5) });
       }
 
       for (const n of notes) {
@@ -382,6 +520,8 @@ export function drawNotes(d: ScoreDto, l: ScoreLayout): { notes: NoteDraw[]; bea
         notesOut.push({
           id: n.id,
           staff,
+          voice: n.voice,
+          split: chord.forced !== null,
           x: baseX + (shifted ? shiftX : 0),
           y,
           start: n.tick,
@@ -398,15 +538,29 @@ export function drawNotes(d: ScoreDto, l: ScoreLayout): { notes: NoteDraw[]; bea
           hasStem,
           ledgers: ledgerSteps(step).map((st) => yOfStep(sys, staff, st)),
           accidental: signs.get(n.id) ?? null,
-          accX: baseX - 20 - (columnOf.get(n.id) ?? 0) * 11 - (!up && anyShifted ? 11.6 : 0),
+          accX: signsAt.x - (signsAt.column.get(n.id) ?? 0) * 11,
           dotX: rightmost + 12,
-          dotY: step % 2 === 0 ? y - STEP_PX : y,
+          // A dot on a line goes to the space above, or below for the lower voice.
+          dotY: step % 2 !== 0 ? y : chord.forced === false ? y + STEP_PX : y - STEP_PX,
         });
       }
     }
   }
   notesOut.sort((a, b) => a.start - b.start || a.y - b.y);
-  return { notes: notesOut, beams };
+  return { notes: notesOut, beams, arpeggios };
+}
+
+/** A vertical wavy line from `top` to `bottom`, one wave per staff space. */
+function wavePath(x: number, top: number, bottom: number): string {
+  const waves = Math.max(1, Math.round((bottom - top) / LINE_SPACING));
+  const half = (bottom - top) / waves / 2;
+  const r = (v: number) => Math.round(v * 100) / 100;
+  let d = `M ${r(x)} ${r(top)}`;
+  for (let i = 0; i < 2 * waves; i++) {
+    const y = top + i * half;
+    d += ` Q ${r(x + (i % 2 ? -3.5 : 3.5))} ${r(y + half / 2)} ${r(x)} ${r(y + half)}`;
+  }
+  return d;
 }
 
 /** The beams of one group: a main one over every chord, and a second over the sixteenths (a stub for a lone one). */
@@ -474,7 +628,8 @@ export function drawTies(d: ScoreDto, l: ScoreLayout, notes: readonly NoteDraw[]
       const a = draws.get(from.id);
       const b = draws.get(to.id);
       if (!a || !b) continue;
-      const below = a.hasStem ? a.up : false;
+      // With two voices a tie curves away from the other one; alone, away from its stem.
+      const below = a.split ? a.voice === 1 : a.hasStem ? a.up : false;
       const dir = below ? 1 : -1;
       const x1 = a.x + 7;
       const x2 = b.x - 7;
@@ -508,8 +663,10 @@ export function drawSlurs(d: ScoreDto, l: ScoreLayout, notes: readonly NoteDraw[
       const a = draws.get(from.id);
       const b = draws.get(to.id);
       if (!a || !b) continue;
-      const inside = notes.filter((n) => n.staff === staff && n.start >= from.tick && n.start <= to.tick);
-      const below = inside.every((n) => n.hasStem && n.up);
+      // A slur within one voice only has to clear that voice, and in a bar with two it stays on its side.
+      const voice = from.voice === to.voice ? from.voice : null;
+      const inside = notes.filter((n) => n.staff === staff && n.start >= from.tick && n.start <= to.tick && (voice === null || n.voice === voice));
+      const below = voice !== null && a.split ? voice === 1 : inside.every((n) => n.hasStem && n.up);
       const dir = below ? 1 : -1;
       const first = systemAt(l, from.tick);
       const last = systemAt(l, to.tick);
@@ -523,7 +680,10 @@ export function drawSlurs(d: ScoreDto, l: ScoreLayout, notes: readonly NoteDraw[
         const y1 = (sys === first ? a.y : part[0].y) + dir * 7;
         const y2 = (sys === last ? b.y : part[part.length - 1].y) + dir * 7;
         // The farthest point of any note in the system on the side of the curve (a stem counts when it points that way).
-        const reach = part.map((n) => (dir < 0 ? Math.min(n.y - 7, n.hasStem && n.up ? n.stemEnd - 3 : n.y) : Math.max(n.y + 7, n.hasStem && !n.up ? n.stemEnd + 3 : n.y)));
+        // With two voices the curve is on the stem side, and it reaches the last head from the left of its up stem:
+        // clearing that stem would make a tall, narrow loop at the start of a line.
+        const stemCounts = (n: NoteDraw) => n.hasStem && !(n.split && n.up && n.id === to.id);
+        const reach = part.map((n) => (dir < 0 ? Math.min(n.y - 7, stemCounts(n) && n.up ? n.stemEnd - 3 : n.y) : Math.max(n.y + 7, stemCounts(n) && !n.up ? n.stemEnd + 3 : n.y)));
         const peak = dir < 0 ? Math.min(...reach) : Math.max(...reach);
         // A cubic whose control points sit at height `c` passes (y1 + y2) / 8 + 3c / 4 at its middle.
         const wanted = peak + dir * 8;
@@ -537,16 +697,67 @@ export function drawSlurs(d: ScoreDto, l: ScoreLayout, notes: readonly NoteDraw[
   return out;
 }
 
-/** The rests of both staves (the gaps between notes). */
+/** Room a dynamic mark takes on each side of the notehead it is under. */
+const DYNAMIC_HALF_W = 13;
+/** Half the opening of a hairpin at its wide end. */
+const HAIRPIN_OPEN = 5;
+
+/** The dynamic marks, between the two staves, under the notes of their tick. */
+export function drawDynamics(d: ScoreDto, l: ScoreLayout): DynamicDraw[] {
+  return d.dynamics.map(({ tick, level }) => {
+    const sys = systemAt(l, tick);
+    return { key: `dyn-${tick}`, tick, system: sys.index, x: noteX(l, tick), y: sys.midY + 5, level };
+  });
+}
+
+/**
+ * The hairpins, between the staves: two lines that open (crescendo) or close (diminuendo). One that crosses a
+ * line break is drawn once per system, its opening going on from where the previous line left it. It stops short
+ * of the dynamic marks at its ends.
+ */
+export function drawHairpins(d: ScoreDto, l: ScoreLayout): CurveDraw[] {
+  const marks = new Set(d.dynamics.map((m) => m.tick));
+  const out: CurveDraw[] = [];
+  for (const h of d.hairpins) {
+    const first = systemAt(l, h.from);
+    const last = systemAt(l, h.to - 1);
+    const opening = (tick: number) => {
+      const done = (tick - h.from) / (h.to - h.from);
+      return HAIRPIN_OPEN * (h.kind === 'crescendo' ? done : 1 - done);
+    };
+    for (let i = first.index; i <= last.index; i++) {
+      const sys = l.systems[i];
+      const start = Math.max(h.from, sys.startTick);
+      const end = Math.min(h.to, sys.endTick);
+      const x1 = sys === first ? noteX(l, h.from) + (marks.has(h.from) ? DYNAMIC_HALF_W : -6) : sys.x0 + 2;
+      // A mark at the end sits under the note there; without one the wedge runs to the end of its last note.
+      const markAhead = sys === last && marks.has(h.to) && systemAt(l, h.to) === sys;
+      const edge = sys.x0 + (end - sys.startTick) * sys.ppt - 9;
+      const x2 = Math.max(x1 + 12, markAhead ? noteX(l, h.to) - DYNAMIC_HALF_W : edge);
+      const y = sys.midY;
+      const a = opening(start);
+      const b = opening(end);
+      out.push({ key: `hairpin-${h.from}-${i}`, d: `M ${x1} ${y - a} L ${x2} ${y - b} M ${x1} ${y + a} L ${x2} ${y + b}` });
+    }
+  }
+  return out;
+}
+
+/** The rests of every voice of both staves (the gaps between notes); with two voices each one's go to its side. */
 export function drawRests(d: ScoreDto, l: ScoreLayout): RestDraw[] {
   const out: RestDraw[] = [];
   for (const staff of STAFF_NAMES) {
-    for (const item of withRests(d, staff)) {
+    const split = twoVoiceBars(d, staff);
+    for (const voice of VOICES) for (const item of withRests(d, staff, voice)) {
       if (item.kind !== 'rest') continue;
       // Only a rest as long as a whole bar is drawn as the whole rest; a short bar is filled with its beats.
       const shape = restShape(item.duration_ticks, barTicks(d));
       const x = shape === 'bar' ? xOfTick(l, item.tick + item.duration_ticks / 2) : noteX(l, item.tick);
-      out.push({ key: `${staff}-${item.tick}`, staff, box: systemAt(l, item.tick).staves[staff], shape, x, tick: item.tick });
+      const dotted = isDottedRest(item.duration_ticks, barTicks(d));
+      const box = systemAt(l, item.tick).staves[staff];
+      // The block rests move a space, so they stay on a line; the others two.
+      const aside = split.has(barOf(d, item.tick)) ? (voice === 0 ? -1 : 1) * (shape === 'bar' || shape === 'half' ? 1 : 2) * LINE_SPACING : 0;
+      out.push({ key: `${staff}-${voice}-${item.tick}`, staff, voice, box: { top: box.top + aside, bottom: box.bottom + aside }, shape, dotted, x, tick: item.tick });
     }
   }
   return out;
