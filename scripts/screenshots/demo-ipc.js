@@ -291,7 +291,7 @@
 
   // ---- Scores: a small invented waltz, and a challenge made from it ----
 
-  const N = (id, tick, dur, key, accidental = null, tie = false) => ({ id, tick, duration_ticks: dur, key, accidental, tie });
+  const N = (id, tick, dur, key, accidental = null, tie = false) => ({ id, tick, duration_ticks: dur, key, accidental, tie, arpeggio: false, voice: 0 });
   /** 3/4, one beat of pickup (and a closing bar of the two it lacks), a repeat sign at the end and a slur. */
   const waltz = {
     id: 'sc-waltz',
@@ -299,10 +299,13 @@
     bpm: 96,
     beats: 3,
     beat_unit: 4,
+    key_fifths: 0,
     bars: 7,
     pickup_ticks: 480,
     repeat_bar: 6,
     slurs: [{ id: 'sl1', from: 'a1', to: 'a3' }],
+    dynamics: [],
+    hairpins: [],
     treble: [
       N('p', 0, 480, 67),
       N('a1', 480, 480, 72), N('a2', 960, 480, 76), N('a3', 1440, 480, 79),

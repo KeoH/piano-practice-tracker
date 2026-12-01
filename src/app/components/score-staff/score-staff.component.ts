@@ -34,6 +34,7 @@ import {
   noteEnd,
   notatedValue,
   pitchAt,
+  repitch,
   snapTickInBar,
   staffNotes,
   staffStep,
@@ -41,10 +42,16 @@ import {
 import { ScoreStore } from '../../core/score.store';
 import { UiPrefsStore } from '../../core/ui-prefs.store';
 import {
+  type BeamDraw,
   type CurveDraw,
+  type DynamicDraw,
+  type KeySignDraw,
   type NoteDraw,
   type RestDraw,
   type SystemView,
+  drawDynamics,
+  drawHairpins,
+  drawKeySignature,
   drawNotes,
   drawRests,
   drawSlurs,
@@ -52,6 +59,7 @@ import {
   clefOrigin,
   flagPath,
   systemViews,
+  timeSigX,
 } from '../../core/score-draw';
 
 /** Unicode music symbols that the bundled Noto Music font draws. */
@@ -191,12 +199,15 @@ interface NoteDrag {
           <!-- Clefs, and the time signature on the first line -->
           <text class="music pointer-events-none fill-fg" [attr.x]="clefAt(sys, 'treble').x" [attr.y]="clefAt(sys, 'treble').y" font-size="40">{{ glyph.treble }}</text>
           <text class="music pointer-events-none fill-fg" [attr.x]="clefAt(sys, 'bass').x" [attr.y]="clefAt(sys, 'bass').y" font-size="40">{{ glyph.bass }}</text>
+          @for (k of keySignature(sys); track k.key) {
+            <text class="key-sign music pointer-events-none fill-fg" [attr.x]="k.x" [attr.y]="k.y" font-size="40">{{ glyph[k.kind] }}</text>
+          }
           @if (sys.index === 0) {
             @for (staff of staves; track staff) {
               @let box = sys.staves[staff];
               <g class="pointer-events-none fill-fg" font-weight="700" font-size="25" text-anchor="middle" dominant-baseline="central" style="font-family: 'Hanken Grotesk Variable', sans-serif">
-                <text x="58" [attr.y]="box.top + LS">{{ sc.beats }}</text>
-                <text x="58" [attr.y]="box.top + 3 * LS">{{ sc.beat_unit }}</text>
+                <text [attr.x]="timeSigX(sc)" [attr.y]="box.top + LS">{{ sc.beats }}</text>
+                <text [attr.x]="timeSigX(sc)" [attr.y]="box.top + 3 * LS">{{ sc.beat_unit }}</text>
               </g>
             }
           }
@@ -205,6 +216,9 @@ interface NoteDrag {
         <!-- Rests (the gaps between notes) -->
         @for (r of rests(); track r.key) {
           <g class="pointer-events-none fill-muted">
+            @if (r.dotted) {
+              <circle [attr.cx]="r.x + 10" [attr.cy]="r.box.top + 15" r="1.9" />
+            }
             @switch (r.shape) {
               @case ('bar') {
                 <rect [attr.x]="r.x - 6" [attr.y]="r.box.top + LS" width="12" height="5" />
@@ -233,7 +247,7 @@ interface NoteDrag {
             [attr.role]="canEdit() ? 'button' : 'img'"
             [attr.tabindex]="canEdit() ? 0 : null"
             class="outline-none"
-            [class]="(canEdit() ? (store.slurTool() ? 'cursor-pointer touch-none ' : 'cursor-grab touch-none ') : '') + (sel ? 'text-accent' : readonly() ? stateColor(n.id) : now ? 'text-ok' : 'text-fg')"
+            [class]="(canEdit() ? (store.pendingRange() ? 'cursor-pointer touch-none ' : 'cursor-grab touch-none ') : '') + (sel ? 'text-accent' : readonly() ? stateColor(n.id) : now ? 'text-ok' : otherVoice(n) ? 'text-muted' : 'text-fg')"
             [class.opacity-30]="draggingId() === n.id"
             [attr.aria-label]="n.label"
             [attr.aria-pressed]="canEdit() ? sel : null"
@@ -282,9 +296,9 @@ interface NoteDrag {
           </g>
         }
 
-        <!-- Beams (neutral: they hang from several notes) -->
+        <!-- Beams (neutral: they hang from several notes; dimmed with the voice that is not being written) -->
         @for (b of beams(); track b.key) {
-          <line [attr.x1]="b.x1" [attr.y1]="b.y1" [attr.x2]="b.x2" [attr.y2]="b.y2" [attr.stroke-width]="b.width" class="pointer-events-none stroke-fg" />
+          <line [attr.x1]="b.x1" [attr.y1]="b.y1" [attr.x2]="b.x2" [attr.y2]="b.y2" [attr.stroke-width]="b.width" class="beam pointer-events-none" [class]="dimmedBeam(b) ? 'stroke-muted' : 'stroke-fg'" />
         }
 
         <!-- Notes played that hit nothing (challenges) -->
@@ -300,6 +314,19 @@ interface NoteDrag {
         <!-- Slurs -->
         @for (sl of slurs(); track sl.key) {
           <path [attr.d]="sl.d" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" class="slur pointer-events-none text-fg" />
+        }
+
+        <!-- Rolled chords -->
+        @for (a of arpeggios(); track a.key) {
+          <path [attr.d]="a.d" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" class="arpeggio pointer-events-none text-fg" />
+        }
+
+        <!-- Hairpins and dynamic marks, between the staves -->
+        @for (h of hairpins(); track h.key) {
+          <path [attr.d]="h.d" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" class="hairpin pointer-events-none text-fg" />
+        }
+        @for (m of dynamics(); track m.key) {
+          <text class="dynamic pointer-events-none fill-fg" [attr.x]="m.x" [attr.y]="m.y" font-size="19" font-weight="700" font-style="italic" text-anchor="middle" style="font-family: 'Times New Roman', 'Liberation Serif', serif">{{ m.level }}</text>
         }
 
         <!-- Where the repeat sign would go -->
@@ -404,10 +431,21 @@ export class ScoreStaffComponent {
   /** Noteheads, stems and beams (see `core/score-draw`). */
   private readonly drawn = computed(() => {
     const d = this.doc();
-    return d ? drawNotes(d, this.layout()) : { notes: [], beams: [] };
+    return d ? drawNotes(d, this.layout()) : { notes: [], beams: [], arpeggios: [] };
   });
 
   protected readonly beams = computed(() => this.drawn().beams);
+  protected readonly arpeggios = computed(() => this.drawn().arpeggios);
+
+  protected readonly dynamics = computed<DynamicDraw[]>(() => {
+    const d = this.doc();
+    return d ? drawDynamics(d, this.layout()) : [];
+  });
+
+  protected readonly hairpins = computed<CurveDraw[]>(() => {
+    const d = this.doc();
+    return d ? drawHairpins(d, this.layout()) : [];
+  });
 
   protected readonly notes = computed<LabeledNote[]>(() => {
     const d = this.doc();
@@ -417,7 +455,7 @@ export class ScoreStaffComponent {
       const note = findNote(d, n.id)?.note;
       return {
         ...n,
-        label: this.i18n.t('score.noteLabel', {
+        label: this.i18n.t(n.voice === 1 ? 'score.noteLabelSecondVoice' : 'score.noteLabel', {
           note: note ? spelledNoteName(note.key, note.accidental, names) : '',
           value: this.i18n.t(`score.values.${n.kind}`),
           staff: this.i18n.t(`score.staff.${n.staff}`),
@@ -502,23 +540,24 @@ export class ScoreStaffComponent {
     if (!d || !this.canEdit() || this.store.repeatDrag() || this.store.repeatTool()) return null;
     const l = this.layout();
     const palette = this.store.paletteDrag();
-    // While a slur waits for its last note, a click places nothing.
-    if (this.store.slurTool() && !palette) return null;
+    // While a slur or a hairpin waits for its last note, a click places nothing.
+    if (this.store.pendingRange() && !palette) return null;
     // Moving a note shows the target; otherwise the tool follows the pointer.
     const moving = this.draggingId() ? this.drag : null;
     const base = moving ? moving.duration : palette ? durationTicks(palette.kind, palette.dotted) : this.store.toolTicks();
     const target = moving ? this.dragTarget() : this.hoverTarget(base);
     if (!target) return null;
-    // A note put where others start joins them as a chord and takes their value.
-    const duration = moving ? moving.duration : (chordDuration(d, target.staff, target.tick) ?? base);
-    const accidental = moving ? findNote(d, moving.id)?.note.accidental : this.store.accidental();
-    const pitch = pitchAt(target.staff, target.step, accidental);
+    const moved = moving ? findNote(d, moving.id) : null;
+    const pitch = moved ? repitch(d, moved, target.staff, target.step) : pitchAt(target.staff, target.step, this.store.accidental(), d.key_fifths);
+    // A note put where others of its voice start joins them as a chord and takes their value.
+    const voice = moved?.note.voice ?? this.store.voice();
+    const duration = moving ? moving.duration : (chordDuration(d, target.staff, target.tick, voice) ?? base);
     const sys = systemAt(l, target.tick);
     return {
       ...target,
       x: noteX(l, target.tick),
       y: yOfStep(sys, target.staff, target.step),
-      fits: !!pitch && canPlace(d, target.staff, target.tick, duration, moving?.id ?? null, pitch.key),
+      fits: !!pitch && canPlace(d, target.staff, target.tick, duration, moving?.id ?? null, pitch.key, voice),
       ledgers: ledgerSteps(target.step).map((st) => yOfStep(sys, target.staff, st)),
       hollow: duration >= 960,
     };
@@ -558,6 +597,23 @@ export class ScoreStaffComponent {
     if (y0 < view.top + 8 || y0 + SYSTEM_H * this.scale() > view.bottom - 8) parent.scrollTop += y0 - view.top - 80;
   }
 
+  private readonly hasSecondVoice = computed(() => {
+    const d = this.doc();
+    return !!d && STAFF_NAMES.some((staff) => staffNotes(d, staff).some((n) => n.voice === 1));
+  });
+
+  /** While a score with two voices is edited, the notes of the voice that is not being written are dimmed. */
+  protected otherVoice(n: NoteDraw): boolean {
+    return this.canEdit() && this.hasSecondVoice() && n.voice !== this.store.voice();
+  }
+
+  private readonly voiceById = computed(() => new Map(this.drawn().notes.map((n) => [n.id, n])));
+
+  protected dimmedBeam(b: BeamDraw): boolean {
+    const first = this.voiceById().get(b.ids[0]);
+    return !!first && this.otherVoice(first);
+  }
+
   /** Text colour of a note by how it went in the challenge. */
   protected stateColor(id: string): string {
     switch (this.noteStates()?.[id]) {
@@ -581,7 +637,7 @@ export class ScoreStaffComponent {
       const staff: StaffName = m.key >= 60 ? 'treble' : 'bass';
       const sys = systemAt(l, m.tick);
       const x = noteX(l, m.tick);
-      const y = yOfStep(sys, staff, staffStep(staff, m.key, isBlackKey(m.key) ? 'sharp' : null));
+      const y = yOfStep(sys, staff, staffStep(staff, m.key, isBlackKey(m.key) ? (d.key_fifths < 0 ? 'flat' : 'sharp') : null));
       return { key: `${i}-${m.tick}-${m.key}`, d: `M ${x - 5} ${y - 5} L ${x + 5} ${y + 5} M ${x + 5} ${y - 5} L ${x - 5} ${y + 5}` };
     });
   });
@@ -595,6 +651,13 @@ export class ScoreStaffComponent {
   }
 
   protected readonly flagPath = flagPath;
+
+  protected readonly timeSigX = timeSigX;
+
+  protected keySignature(sys: SystemBox): KeySignDraw[] {
+    const d = this.doc();
+    return d ? drawKeySignature(d, sys) : [];
+  }
 
   /** Where a clef of a system is drawn. */
   protected clefAt(sys: SystemBox, staff: StaffName): { x: number; y: number } {
@@ -620,7 +683,7 @@ export class ScoreStaffComponent {
   }
 
   private gridOf(duration: number): number {
-    return gridTicks(notatedValue(duration)?.kind ?? 'quarter');
+    return gridTicks(notatedValue(duration)?.kind ?? 'quarter', this.doc() ?? undefined);
   }
 
 
@@ -716,10 +779,11 @@ export class ScoreStaffComponent {
     this.slurPress = false;
     if (!this.canEdit() || ev.button !== 0) return;
     ev.stopPropagation();
-    // A slur was started: this note ends it. It is neither selected nor dragged.
-    if (this.store.slurTool()) {
+    // A slur or a hairpin was started: this note ends it. It is neither selected nor dragged.
+    if (this.store.pendingRange()) {
       this.slurPress = true;
-      this.store.finishSlur(n.id);
+      if (this.store.slurTool()) this.store.finishSlur(n.id);
+      else this.store.finishHairpin(n.id);
       return;
     }
     // Shift+click slurs the selected note to this one (if they are in the same hand). The mousedown above keeps
@@ -761,9 +825,9 @@ export class ScoreStaffComponent {
     if (!p || !d) return;
     const l = this.layout();
     if (inRuler(l, p.x, p.y)) return;
-    // A click away from the notes lets go of a started slur, without putting a note.
-    if (this.store.slurTool()) {
-      this.store.toggleSlurTool();
+    // A click away from the notes lets go of a started slur or hairpin, without putting a note.
+    if (this.store.pendingRange()) {
+      this.store.releaseRange();
       return;
     }
     // With the repeat sign chosen, a click puts it on the closest bar line.

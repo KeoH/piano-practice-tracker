@@ -115,6 +115,16 @@ describe('ScoreStore', () => {
       store.setBars(9);
       store.setTimeSignature(3, 4);
       store.setPickup(480);
+      store.setKeySignature(-3);
+      store.setVoice(1);
+      store.toggleAccidental('natural');
+      store.toggleDynamic('f');
+      store.toggleHairpinTool('crescendo');
+      store.finishHairpin(treble()[1].id);
+      store.removeHairpinFromSelected();
+      store.toggleArpeggioSelected();
+      expect(store.voice()).toBe(0);
+      expect(store.hairpinTool()).toBeNull();
       expect(store.doc()).toBe(before);
       expect(store.selectedNoteId()).toBeNull();
       expect(store.repeatSelected()).toBe(false);
@@ -765,6 +775,73 @@ describe('ScoreStore', () => {
   it('plays even an empty score (the play button is what stays disabled)', async () => {
     await store.togglePlay();
     expect(mock.count('playScore')).toBe(1);
+  });
+
+  describe('voices, the key and expression', () => {
+    it('writes in the chosen voice, over the rhythm of the other one', () => {
+      store.setKind('half');
+      store.placeNote('treble', 0, 0);
+      store.setKind('eighth');
+      expect(store.placeNote('treble', 0, 7)).toBe(true); // the same tick: a chord, which takes the half note's value
+      expect(treble().map((n) => n.duration_ticks)).toEqual([960, 960]);
+      store.setVoice(1);
+      expect(store.placeNote('treble', 240, 4)).toBe(true);
+      expect(treble().at(-1)).toMatchObject({ tick: 240, duration_ticks: 240, voice: 1 });
+    });
+
+    it('takes the voice of a clicked note, and moves it when another voice is chosen', () => {
+      store.placeNote('treble', 0, 0);
+      store.setVoice(1);
+      // The note was only placed: choosing the voice is for the next ones.
+      expect(treble()[0].voice).toBe(0);
+      store.selectNote(treble()[0].id);
+      expect(store.voice()).toBe(0);
+      store.setVoice(1);
+      expect(treble()[0].voice).toBe(1);
+    });
+
+    it('places notes in the key, or with the sign that was chosen', () => {
+      store.setKeySignature(-3);
+      store.placeNote('treble', 0, 4);
+      store.selectNote(null); // like the sharp and flat buttons, natural also changes a selected note
+      store.toggleAccidental('natural');
+      store.placeNote('treble', 480, 4);
+      expect(treble().map((n) => n.key)).toEqual([70, 71]);
+    });
+
+    it('puts a mark where the selected note starts, and takes it away', () => {
+      store.placeNote('treble', 480, 0);
+      store.toggleDynamic('f');
+      expect(store.doc()!.dynamics).toEqual([{ tick: 480, level: 'f' }]);
+      expect(store.selectedDynamic()).toBe('f');
+      store.toggleDynamic('f');
+      expect(store.doc()!.dynamics).toEqual([]);
+    });
+
+    it('makes a hairpin from the selected note to the one clicked, and only one tool waits at a time', () => {
+      store.placeNote('treble', 0, 0);
+      store.placeNote('treble', 480, 1);
+      store.selectNote(treble()[0].id);
+      store.toggleSlurTool();
+      store.toggleHairpinTool('crescendo');
+      expect(store.slurTool()).toBe(false);
+      expect(store.pendingRange()).toBe(true);
+      store.finishHairpin(treble()[1].id);
+      expect(store.doc()!.hairpins).toEqual([{ from: 0, to: 960, kind: 'crescendo' }]);
+      expect(store.pendingRange()).toBe(false);
+      store.selectNote(treble()[1].id);
+      expect(store.selectedHairpin()?.kind).toBe('crescendo');
+      store.removeHairpinFromSelected();
+      expect(store.doc()!.hairpins).toEqual([]);
+    });
+
+    it('rolls the chord of the selected note', () => {
+      store.placeNote('treble', 0, 0);
+      expect(store.selectedChord()).toBeNull();
+      store.placeNote('treble', 0, 2);
+      store.toggleArpeggioSelected();
+      expect(treble().every((n) => n.arpeggio)).toBe(true);
+    });
   });
 
   describe('picking scores for one PDF', () => {

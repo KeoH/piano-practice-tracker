@@ -23,6 +23,8 @@ export const STAFF_GAP = 80;
 /** Clefs and time signature, before the first bar of the first system; later systems only have the clefs. */
 export const HEAD_W = 84;
 export const HEAD_W_NEXT = 58;
+/** Room each sharp or flat of a key signature takes, after the clefs of every system. */
+export const KEY_SIGN_W = 9;
 /** From the start of a note's time slot to the centre of its notehead. */
 export const NOTE_X = 18;
 /** After the last bar line. */
@@ -64,6 +66,8 @@ export interface SystemBox {
   /** The ticks it holds: `[startTick, endTick)`. */
   startTick: number;
   endTick: number;
+  /** Where each of its bars starts, in ticks. */
+  barStarts: number[];
   /** Top of the system and of its first bar's left edge. */
   top: number;
   x0: number;
@@ -87,11 +91,16 @@ export interface ScoreLayout {
   systems: SystemBox[];
 }
 
+/** Extra room a system needs for its key signature. */
+export function keySignatureWidth(fifths: number): number {
+  return fifths ? Math.abs(fifths) * KEY_SIGN_W + 4 : 0;
+}
+
 /**
  * Lays the bars out in systems of at most `viewWidth` pixels (a system always has at least one bar, so a
  * very wide bar makes the SVG wider than the view). Without a width everything is one system.
  */
-export function layoutOf(s: TimeShape, ppq: number, viewWidth = Number.POSITIVE_INFINITY, metrics: LayoutMetrics = SCREEN_METRICS): ScoreLayout {
+export function layoutOf(s: TimeShape & { key_fifths?: number }, ppq: number, viewWidth = Number.POSITIVE_INFINITY, metrics: LayoutMetrics = SCREEN_METRICS): ScoreLayout {
   const base = ppq / 480;
   const systemH = systemHeight(metrics);
   const spans = barSpans(s);
@@ -99,7 +108,7 @@ export function layoutOf(s: TimeShape, ppq: number, viewWidth = Number.POSITIVE_
   let widest = 0;
   for (let i = 0; i < spans.length; ) {
     const index = systems.length;
-    const x0 = index === 0 ? HEAD_W : HEAD_W_NEXT;
+    const x0 = (index === 0 ? HEAD_W : HEAD_W_NEXT) + keySignatureWidth(s.key_fifths ?? 0);
     let j = i;
     let ticks = 0;
     while (j < spans.length) {
@@ -121,6 +130,7 @@ export function layoutOf(s: TimeShape, ppq: number, viewWidth = Number.POSITIVE_
       lastBar: j - 1,
       startTick: spans[i].start,
       endTick: spans[j - 1].end,
+      barStarts: spans.slice(i, j).map((sp) => sp.start),
       top,
       x0,
       ppt,
@@ -181,10 +191,15 @@ export function hitAt(l: ScoreLayout, x: number, y: number): Hit | null {
   const sys = systemAtY(l, y);
   if (!sys || x < sys.x0 || x > sys.right + NOTE_X || y - sys.top < RULER_H) return null;
   const staff: StaffName = y < sys.midY ? 'treble' : 'bass';
+  // The bar is the one whose bar lines the pointer is between: left of the first notehead of a bar is still
+  // that bar, never the end of the one before.
+  const under = sys.startTick + (x - sys.x0) / sys.ppt;
+  let barStart = sys.startTick;
+  for (const t of sys.barStarts) if (t <= under) barStart = t;
   return {
     staff,
     step: Math.round((sys.staves[staff].bottom - y) / STEP_PX),
-    tick: sys.startTick + (x - sys.x0 - NOTE_X) / sys.ppt,
+    tick: Math.max(barStart, sys.startTick + (x - sys.x0 - NOTE_X) / sys.ppt),
     system: sys.index,
   };
 }
@@ -230,6 +245,11 @@ export function rulerTick(l: ScoreLayout, s: TimeShape, x: number, y: number, gr
 
 /** The glyph a rest of `duration` ticks is drawn with; a rest that fills the bar is a whole-bar rest. */
 export type RestShape = 'bar' | 'half' | 'quarter' | 'eighth' | 'sixteenth';
+
+/** Whether a rest that does not fill the bar is dotted (a whole beat, or two, of a compound meter). */
+export function isDottedRest(duration: number, bar: number): boolean {
+  return duration < bar && (duration === 720 || duration === 1440);
+}
 
 export function restShape(duration: number, bar: number): RestShape {
   if (duration >= bar) return 'bar';

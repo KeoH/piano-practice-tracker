@@ -140,12 +140,17 @@ export class App implements OnInit {
       return true;
     }
     if (key === 't') s.toggleTieSelected();
+    else if (key === 'a') s.toggleArpeggioSelected();
+    else if (key === 'v') s.setVoice(1 - s.voice());
+    else if (ev.key === '<') s.toggleHairpinTool('crescendo');
+    else if (ev.key === '>') s.toggleHairpinTool('diminuendo');
     else if (key === 'l') s.toggleSlurTool();
     else if (ev.key === '#') s.toggleAccidental('sharp');
     else if (key === 'b') s.toggleAccidental('flat');
+    else if (key === 'n') s.toggleAccidental('natural');
     else if (ev.key === 'Escape') {
-      // A started slur is let go first; the note stays selected.
-      if (s.slurTool()) s.toggleSlurTool();
+      // A started slur or hairpin is let go first; the note stays selected.
+      if (s.pendingRange()) s.releaseRange();
       else s.selectNote(null);
       s.clearRepeat();
     } else if (s.repeatSelected() && (ev.key === 'Delete' || ev.key === 'Backspace')) s.removeRepeat();
@@ -155,7 +160,7 @@ export class App implements OnInit {
       if (ev.key === 'Delete' || ev.key === 'Backspace') s.removeSelected();
       else if (ev.key === 'ArrowUp' || ev.key === 'ArrowDown') s.shiftSelected((ev.key === 'ArrowUp' ? 1 : -1) * (ev.shiftKey ? 7 : 1));
       else if (arrow) {
-        const grid = gridTicks(notatedValue(sel.note.duration_ticks)?.kind ?? 'quarter');
+        const grid = gridTicks(notatedValue(sel.note.duration_ticks)?.kind ?? 'quarter', s.doc() ?? undefined);
         s.nudgeSelected((ev.key === 'ArrowLeft' ? -1 : 1) * grid);
       } else return false;
     }

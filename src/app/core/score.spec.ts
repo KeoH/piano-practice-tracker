@@ -57,7 +57,7 @@ const G4 = 67;
 const C2 = 36;
 
 function note(id: string, tick: number, duration: number, key = C4, accidental: ScoreNoteDto['accidental'] = null, tie = false): ScoreNoteDto {
-  return { id, tick, duration_ticks: duration, key, accidental, tie };
+  return { id, tick, duration_ticks: duration, key, accidental, tie, arpeggio: false, voice: 0 };
 }
 
 function score(treble: ScoreNoteDto[] = [], bass: ScoreNoteDto[] = [], extra: Partial<ScoreDto> = {}): ScoreDto {

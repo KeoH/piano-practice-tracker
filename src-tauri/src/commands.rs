@@ -2065,7 +2065,7 @@ mod tests {
     }
 
     fn score_note(id: &str, tick: u32, key: u8) -> ScoreNoteDto {
-        ScoreNoteDto { id: id.into(), tick, duration_ticks: 480, key, accidental: None, tie: false }
+        ScoreNoteDto { id: id.into(), tick, duration_ticks: 480, key, accidental: None, tie: false, arpeggio: false, voice: 0 }
     }
 
     #[test]

@@ -9,7 +9,7 @@ const n = (id: string, tick: number, duration: number, key: number, tie = false)
   duration_ticks: duration,
   key,
   accidental: null,
-  tie,
+  tie, arpeggio: false, voice: 0
 });
 const score = (treble: ScoreNoteDto[], bass: ScoreNoteDto[] = [], extra: Partial<ScoreDto> = {}): ScoreDto => ({
   ...newScore('s', 'S', ''),

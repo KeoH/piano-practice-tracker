@@ -7,7 +7,7 @@ import type { MelodyDetailDto, MelodyDto, NoteDto, ScoreDto, ScoreNoteDto } from
 import { newScore } from '../../core/score';
 import { ChallengeViewComponent } from './challenge-view.component';
 
-const n = (id: string, tick: number, key: number): ScoreNoteDto => ({ id, tick, duration_ticks: 480, key, accidental: null, tie: false });
+const n = (id: string, tick: number, key: number): ScoreNoteDto => ({ id, tick, duration_ticks: 480, key, accidental: null, tie: false, arpeggio: false, voice: 0 });
 const score: ScoreDto = { ...newScore('s', 'Etude', ''), bpm: 120, bars: 2, treble: [n('a', 0, 64), n('b', 480, 67)] };
 const melodyFor = (s: ScoreDto): NoteDto[] => {
   const events = scoreEvents(s);

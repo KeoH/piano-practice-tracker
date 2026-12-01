@@ -7,7 +7,7 @@ import { newScore } from '../../core/score';
 import { layoutOf, xOfTick } from '../../core/score-layout';
 import { ChallengeStaffComponent } from './challenge-staff.component';
 
-const n = (id: string, tick: number, key: number, tie = false): ScoreNoteDto => ({ id, tick, duration_ticks: 480, key, accidental: null, tie });
+const n = (id: string, tick: number, key: number, tie = false): ScoreNoteDto => ({ id, tick, duration_ticks: 480, key, accidental: null, tie, arpeggio: false, voice: 0 });
 
 describe('ChallengeStaffComponent', () => {
   let fixture: ComponentFixture<ChallengeStaffComponent>;

@@ -1,5 +1,6 @@
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
 import { PluralPipe, TranslatePipe } from '../../core/i18n/translate.pipe';
+import { isCompound, shownTempo } from '../../core/score';
 import { ScoreStore } from '../../core/score.store';
 import { TauriApiService } from '../../core/tauri-api.service';
 import { IconComponent } from '../icon/icon.component';
@@ -60,7 +61,7 @@ import { IconComponent } from '../icon/icon.component';
               <span class="flex min-w-0 flex-1 flex-col gap-[3px]">
                 <span class="truncate text-sm font-medium" [class]="active ? 'text-fg-strong' : 'text-fg-soft'">{{ s.title || ('common.untitled' | t) }}</span>
                 <span class="truncate text-xs whitespace-nowrap text-faint">
-                  {{ 'score.listMeta' | t: { bpm: s.bpm, bars: ('score.bars' | tp: s.bars), notes: ('score.notes' | tp: s.note_count) } }}
+                  {{ (isCompound(s) ? 'score.listMetaDotted' : 'score.listMeta') | t: { bpm: shownTempo(s), bars: ('score.bars' | tp: s.bars), notes: ('score.notes' | tp: s.note_count) } }}
                 </span>
               </span>
             </button>
@@ -91,6 +92,9 @@ import { IconComponent } from '../icon/icon.component';
   `,
 })
 export class ScoreListComponent {
+  protected readonly isCompound = isCompound;
+  protected readonly shownTempo = shownTempo;
+
   protected readonly store = inject(ScoreStore);
   protected readonly api = inject(TauriApiService);
 }

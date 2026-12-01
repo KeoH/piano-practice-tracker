@@ -23,7 +23,8 @@ use rusqlite::{params, Connection, OptionalExtension, Row};
 use crate::models::{
     AttemptDetails, AttemptDto, AttemptSummaryDto, CompositionClipDto, CompositionDto, CompositionSummaryDto,
     CollectionDto, CompositionTrackDto, FragmentDto, LibraryFragmentDto, MelodyDto, MelodySource, MelodySummaryDto, PieceDetailDto,
-    PieceDto, PieceSummaryDto, PieceTakeDto, PracticeDayDto, ScoreDto, ScoreNoteDto, ScoreSlurDto, ScoreSummaryDto, SessionDetailDto,
+    PieceDto, PieceSummaryDto, PieceTakeDto, PracticeDayDto, ScoreDto, ScoreDynamicDto, ScoreHairpinDto, ScoreNoteDto, ScoreSlurDto, ScoreSummaryDto,
+    SessionDetailDto,
     SessionDto, SessionMediaDto, SessionSummaryDto, TimelineCommentDto,
 };
 use crate::paths::relative_to;
@@ -735,6 +736,12 @@ struct ScoreBody {
     /// that was so lack it (`false`): they are read with that bar added.
     #[serde(default)]
     closing_bar: bool,
+    #[serde(default)]
+    key_fifths: i8,
+    #[serde(default)]
+    dynamics: Vec<ScoreDynamicDto>,
+    #[serde(default)]
+    hairpins: Vec<ScoreHairpinDto>,
 }
 
 fn map_score(r: &Row) -> rusqlite::Result<ScoreDto> {
@@ -751,12 +758,15 @@ fn map_score(r: &Row) -> rusqlite::Result<ScoreDto> {
         bpm: to_u32(r.get(2)?),
         beats: to_u32(r.get(3)?),
         beat_unit: to_u32(r.get(4)?),
+        key_fifths: body.key_fifths,
         bars,
         pickup_ticks: body.pickup_ticks,
         repeat_bar: body.repeat_bar.or_else(|| body.repeat.then(|| bars.saturating_sub(1))),
         treble: body.treble,
         bass: body.bass,
         slurs: body.slurs,
+        dynamics: body.dynamics,
+        hairpins: body.hairpins,
         fragment_id: r.get(7)?,
         created_at: r.get(8)?,
         updated_at: r.get(9)?,
@@ -2114,6 +2124,9 @@ impl Database {
             repeat_bar: doc.repeat_bar,
             slurs: doc.slurs.clone(),
             closing_bar: true,
+            key_fifths: doc.key_fifths,
+            dynamics: doc.dynamics.clone(),
+            hairpins: doc.hairpins.clone(),
         })
         .map_err(|e| e.to_string())?;
         tx.execute(
@@ -3160,7 +3173,7 @@ mod tests {
     }
 
     fn note(id: &str, tick: u32) -> ScoreNoteDto {
-        ScoreNoteDto { id: id.into(), tick, duration_ticks: 480, key: 60, accidental: None, tie: false }
+        ScoreNoteDto { id: id.into(), tick, duration_ticks: 480, key: 60, accidental: None, tie: false, arpeggio: false, voice: 0 }
     }
 
     #[test]
@@ -3300,6 +3313,19 @@ mod tests {
         db.save_score(&last, None).unwrap();
         let json = stored(&db, &format!("SELECT data_json FROM scores WHERE id = '{}'", doc.id));
         assert!(json.contains(r#""repeat":false"#) && json.contains(r#""repeat_bar":1"#), "{json}");
+    }
+
+    #[test]
+    fn the_key_signature_and_the_marks_are_stored_with_the_notation() {
+        let db = db();
+        let mut doc = db.create_score("Expression").unwrap();
+        doc.key_fifths = -3;
+        doc.dynamics = vec![ScoreDynamicDto { tick: 0, level: "mp".into() }];
+        doc.hairpins = vec![ScoreHairpinDto { from: 0, to: 960, kind: "crescendo".into() }];
+        doc.treble = vec![ScoreNoteDto { arpeggio: true, ..note("a", 0) }];
+        db.save_score(&doc, None).unwrap();
+        let read = db.get_score(&doc.id).unwrap();
+        assert_eq!((read.key_fifths, read.dynamics, read.hairpins, read.treble), (-3, doc.dynamics, doc.hairpins, doc.treble));
     }
 
     #[test]

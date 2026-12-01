@@ -1,8 +1,8 @@
 import type { ScoreDto } from './models';
 import { GLYPH_EM, MUSIC_GLYPHS, type MusicGlyph } from './music-glyphs';
-import { type BeamDraw, type CurveDraw, type NoteDraw, type RestDraw, type SystemView, TIME_SIG_X, clefOrigin, drawNotes, drawRests, drawSlurs, drawTies, flagPath, systemViews } from './score-draw';
+import { type BeamDraw, type CurveDraw, type DynamicDraw, type NoteDraw, type RestDraw, type SystemView, clefOrigin, drawDynamics, drawHairpins, drawKeySignature, drawNotes, drawRests, drawSlurs, drawTies, flagPath, systemViews, timeSigX } from './score-draw';
 import { LINE_SPACING, PRINT_METRICS, type ScoreLayout, type SystemBox, layoutOf, systemAt } from './score-layout';
-import { STAFF_NAMES, barLabel } from './score';
+import { STAFF_NAMES, barLabel, isCompound, shownTempo } from './score';
 
 /*
  * A score as a PDF that looks like a printed one: A4, title and tempo on the first page, the grand staff broken
@@ -54,7 +54,7 @@ export function printPpq(s: ScoreDto): number {
   let need = 0; // layout units per tick
   for (const notes of [s.treble, s.bass]) {
     const onsets = new Map<number, boolean>(); // tick -> whether a note starting there has an accidental
-    for (const n of notes) onsets.set(n.tick, (onsets.get(n.tick) ?? false) || n.accidental !== null);
+    for (const n of notes) onsets.set(n.tick, (onsets.get(n.tick) ?? false) || n.accidental !== null || n.arpeggio);
     const ticks = [...onsets.keys()].sort((a, b) => a - b);
     for (let i = 1; i < ticks.length; i++) {
       need = Math.max(need, (onsets.get(ticks[i]) ? SLOT_SIGN : SLOT) / (ticks[i] - ticks[i - 1]));
@@ -229,6 +229,7 @@ export async function buildScoresPdf(scores: readonly ScoreDto[], labels: PdfLab
   const doc = await PDFDocument.create();
   const bold = await doc.embedFont(StandardFonts.HelveticaBold);
   const plain = await doc.embedFont(StandardFonts.Helvetica);
+  const dynamic = await doc.embedFont(StandardFonts.TimesRomanBoldItalic);
   const supported = new Set(bold.getCharacterSet());
   const ink = rgb(INK, INK, INK);
   const grey = rgb(0.45, 0.45, 0.45);
@@ -256,7 +257,7 @@ export async function buildScoresPdf(scores: readonly ScoreDto[], labels: PdfLab
     if (l.text) pdfPages[at.page].drawText(l.text, { x, y: PAGE_H - at.top - l.before - l.size, size: l.size, font, color: l.grey ? grey : ink });
   });
   scores.forEach((score, i) => {
-    drawScore(score, layouts[i], flowed[i], safeTitle(score), { bold, plain, ink, grey, LineCapStyle }, pdfPages);
+    drawScore(score, layouts[i], flowed[i], safeTitle(score), { bold, plain, dynamic, ink, grey, LineCapStyle }, pdfPages);
   });
 
   const total = pdfPages.length;
@@ -312,6 +313,8 @@ function buildIntroLines(
 interface PdfTools {
   bold: import('pdf-lib').PDFFont;
   plain: import('pdf-lib').PDFFont;
+  /** The italic of the dynamic marks. */
+  dynamic: import('pdf-lib').PDFFont;
   ink: ReturnType<typeof import('pdf-lib').rgb>;
   grey: ReturnType<typeof import('pdf-lib').rgb>;
   LineCapStyle: typeof import('pdf-lib').LineCapStyle;
@@ -319,10 +322,12 @@ interface PdfTools {
 
 /** Draws one score where `flow` put it: its systems, and its title and tempo above the first. */
 function drawScore(score: ScoreDto, layout: ScoreLayout, at: { header: Placement; placements: Placement[] }, title: string, tools: PdfTools, pdfPages: import('pdf-lib').PDFPage[]): void {
-  const { bold, plain, ink, grey, LineCapStyle } = tools;
+  const { bold, plain, dynamic, ink, grey, LineCapStyle } = tools;
   const { placements } = at;
 
-  const { notes, beams } = drawNotes(score, layout);
+  const { notes, beams, arpeggios } = drawNotes(score, layout);
+  const dynamics = drawDynamics(score, layout);
+  const hairpins = drawHairpins(score, layout);
   const rests = drawRests(score, layout);
   const ties = drawTies(score, layout, notes);
   const slurs = drawSlurs(score, layout, notes);
@@ -357,6 +362,9 @@ function drawScore(score: ScoreDto, layout: ScoreLayout, at: { header: Placement
     for (const b of beams) if (byNote.get(b.ids[0]) && sysIndexOf(byNote.get(b.ids[0])!.start) === sys.index) path(beamPath(b), { fill: true });
     for (const r of rests) if (sysIndexOf(r.tick) === sys.index) drawRest(r, path, glyph);
     for (const c of [...ties, ...slurs]) if (curveSystem(c, layout) === sys.index) path(c.d, { width: 1.7, cap: true });
+    for (const c of hairpins) if (curveSystem(c, layout) === sys.index) path(c.d, { width: 1.2, cap: true });
+    for (const a of arpeggios) if (sysIndexOf(a.tick) === sys.index) path(a.d, { width: 1.3, cap: true });
+    for (const m of dynamics) if (m.system === sys.index) drawDynamic(m, page, dynamic, ink, ox, oy);
   }
 
   // Header
@@ -364,7 +372,7 @@ function drawScore(score: ScoreDto, layout: ScoreLayout, at: { header: Placement
   const titleSize = 22;
   const headTop = PAGE_H - at.header.top;
   first.drawText(title, { x: (PAGE_W - bold.widthOfTextAtSize(title, titleSize)) / 2, y: headTop - titleSize + 4, size: titleSize, font: bold, color: ink });
-  drawTempo(first, score.bpm, plain, { x: MARGIN + BRACE_W + 2, y: headTop - titleSize - 24 }, ink);
+  drawTempo(first, score, plain, { x: MARGIN + BRACE_W + 2, y: headTop - titleSize - 24 }, ink);
 }
 
 type PathFn = (d: string, o: { fill?: boolean; width?: number; cap?: boolean; scale?: number }) => void;
@@ -377,12 +385,14 @@ function curveSystem(c: CurveDraw, l: ScoreLayout): number {
   return Math.max(0, Math.min(l.systems.length - 1, Math.floor(y / l.systemH)));
 }
 
-/** A quarter note and `= bpm`, left aligned on the first page. */
-function drawTempo(page: import('pdf-lib').PDFPage, bpm: number, font: import('pdf-lib').PDFFont, at: { x: number; y: number }, ink: ReturnType<typeof import('pdf-lib').rgb>): void {
+/** A quarter note (dotted in a compound meter) and `= tempo`, left aligned on the first page. */
+function drawTempo(page: import('pdf-lib').PDFPage, score: ScoreDto, font: import('pdf-lib').PDFFont, at: { x: number; y: number }, ink: ReturnType<typeof import('pdf-lib').rgb>): void {
   const head = ellipsePath(0, 0, 3.4, 2.5, -20);
   page.drawSvgPath(head, { x: at.x + 3.4, y: at.y + 2.5, scale: 1, color: ink });
   page.drawLine({ start: { x: at.x + 6.4, y: at.y + 3.2 }, end: { x: at.x + 6.4, y: at.y + 16 }, thickness: 0.8, color: ink });
-  page.drawText(`= ${Math.round(bpm)}`, { x: at.x + 13, y: at.y, size: 11, font, color: ink });
+  const dotted = isCompound(score);
+  if (dotted) page.drawSvgPath(ellipsePath(0, 0, 1.2, 1.2), { x: at.x + 10, y: at.y + 2.5, scale: 1, color: ink });
+  page.drawText(`= ${shownTempo(score)}`, { x: at.x + (dotted ? 15 : 13), y: at.y, size: 11, font, color: ink });
 }
 
 function drawNote(n: NoteDraw, path: PathFn, glyph: GlyphFn): void {
@@ -399,8 +409,15 @@ function drawNote(n: NoteDraw, path: PathFn, glyph: GlyphFn): void {
   if (n.accidental) glyph(n.accidental, n.accX, n.y + 5, 40);
 }
 
+/** A dynamic mark, centred under its notes. */
+function drawDynamic(m: DynamicDraw, page: import('pdf-lib').PDFPage, font: import('pdf-lib').PDFFont, ink: ReturnType<typeof import('pdf-lib').rgb>, ox: number, oy: number): void {
+  const size = 19 * UNIT;
+  page.drawText(m.level, { x: ox + m.x * UNIT - font.widthOfTextAtSize(m.level, size) / 2, y: oy - m.y * UNIT, size, font, color: ink });
+}
+
 function drawRest(r: RestDraw, path: PathFn, glyph: GlyphFn): void {
   const { x, box } = r;
+  if (r.dotted) path(ellipsePath(x + 10, box.top + 15, 1.9, 1.9), { fill: true });
   if (r.shape === 'bar') path(rect(x - 6, box.top + LINE_SPACING, 12, 5), { fill: true });
   else if (r.shape === 'half') path(rect(x - 6, box.top + 2 * LINE_SPACING - 5, 12, 5), { fill: true });
   else glyph(r.shape === 'quarter' ? 'quarterRest' : r.shape === 'eighth' ? 'eighthRest' : 'sixteenthRest', x - 5, box.bottom, 40);
@@ -459,13 +476,14 @@ function drawSystemFurniture(view: SystemView, f: Furniture): void {
     const c = clefOrigin(sys.staves[staff], staff);
     f.glyph(staff === 'treble' ? 'treble' : 'bass', c.x, c.y, 40);
   }
+  for (const k of drawKeySignature(f.score, sys)) f.glyph(k.kind, k.x, k.y, 40);
 
   if (sys.index === 0) {
     const size = 25 * UNIT;
     for (const staff of STAFF_NAMES) {
       const box = sys.staves[staff];
       for (const [text, y] of [[`${f.score.beats}`, box.top + LINE_SPACING], [`${f.score.beat_unit}`, box.top + 3 * LINE_SPACING]] as const) {
-        f.page.drawText(text, { x: f.ox + TIME_SIG_X * UNIT - f.bold.widthOfTextAtSize(text, size) / 2, y: f.oy - y * UNIT - size * 0.36, size, font: f.bold, color: f.ink });
+        f.page.drawText(text, { x: f.ox + timeSigX(f.score) * UNIT - f.bold.widthOfTextAtSize(text, size) / 2, y: f.oy - y * UNIT - size * 0.36, size, font: f.bold, color: f.ink });
       }
     }
   } else {

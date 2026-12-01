@@ -40,7 +40,7 @@ describe('ScoreEditorComponent', () => {
   });
 
   it('opens the latest score and shows its title and summary', async () => {
-    await open(score({ treble: [{ id: 'a', tick: 0, duration_ticks: 480, key: 60, accidental: null, tie: false }] }));
+    await open(score({ treble: [{ id: 'a', tick: 0, duration_ticks: 480, key: 60, accidental: null, tie: false, arpeggio: false, voice: 0 }] }));
     expect((el.querySelector('#score-title') as HTMLInputElement).value).toBe('Étude');
     expect(el.textContent).toContain('4 bars');
     expect(el.textContent).toContain('1 note');
@@ -48,7 +48,7 @@ describe('ScoreEditorComponent', () => {
   });
 
   describe('read mode', () => {
-    const withNote = () => score({ treble: [{ id: 'a', tick: 0, duration_ticks: 480, key: 72, accidental: null, tie: false }] });
+    const withNote = () => score({ treble: [{ id: 'a', tick: 0, duration_ticks: 480, key: 72, accidental: null, tie: false, arpeggio: false, voice: 0 }] });
     const byText = (text: string) => [...el.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent!.trim() === text)!;
     const editing = ['Half note', 'Dotted note (.)', 'Sharp (#)', 'Flat (b)', 'Repeat sign', 'Tie to the next note (T)', 'Slur (L)', 'Add a bar', 'Remove a bar', 'Undo', 'Redo'];
 
@@ -88,7 +88,7 @@ describe('ScoreEditorComponent', () => {
 
   describe('PDF export', () => {
     const pdfButton = () => [...el.querySelectorAll<HTMLButtonElement>('button')].find((b) => b.textContent?.includes('Export PDF'))!;
-    const withNote = () => score({ treble: [{ id: 'a', tick: 0, duration_ticks: 480, key: 72, accidental: null, tie: false }] });
+    const withNote = () => score({ treble: [{ id: 'a', tick: 0, duration_ticks: 480, key: 72, accidental: null, tie: false, arpeggio: false, voice: 0 }] });
 
     it('is disabled while the score is empty', async () => {
       await open(score());
@@ -120,7 +120,7 @@ describe('ScoreEditorComponent', () => {
     it('asks where to save a WAV named after the score and sends the score as it is in the editor', async () => {
       mock.set('pickWavSavePath', (_t: string, name: string) => Promise.resolve(`/out/${name}`));
       mock.set('exportScoreAudio', (_s: ScoreDto, dest: string) => Promise.resolve(dest));
-      await open(score({ treble: [{ id: 'a', tick: 0, duration_ticks: 480, key: 72, accidental: null, tie: false }] }));
+      await open(score({ treble: [{ id: 'a', tick: 0, duration_ticks: 480, key: 72, accidental: null, tie: false, arpeggio: false, voice: 0 }] }));
       store.setBpm(120); // not saved yet
       fixture.detectChanges();
       wavButton().click();
@@ -269,7 +269,7 @@ describe('ScoreEditorComponent', () => {
   });
 
   it('shows the selected note with actions, and the hint otherwise', async () => {
-    await open(score({ treble: [{ id: 'a', tick: 0, duration_ticks: 480, key: 64, accidental: null, tie: false }] }));
+    await open(score({ treble: [{ id: 'a', tick: 0, duration_ticks: 480, key: 64, accidental: null, tie: false, arpeggio: false, voice: 0 }] }));
     expect(el.textContent).toContain('Drag a value onto the staff');
     store.selectNote('a');
     fixture.detectChanges();
@@ -304,7 +304,7 @@ describe('ScoreEditorComponent', () => {
 
   it('turns the saved score into a challenge and opens it', async () => {
     mock.set('createMelodyFromFragment', () => Promise.resolve({ id: 'm1', title: 'Étude' } as never));
-    await open(score({ fragment_id: 'frag1', treble: [{ id: 'a', tick: 0, duration_ticks: 480, key: 64, accidental: null, tie: false }] }));
+    await open(score({ fragment_id: 'frag1', treble: [{ id: 'a', tick: 0, duration_ticks: 480, key: 64, accidental: null, tie: false, arpeggio: false, voice: 0 }] }));
     const useIt = [...el.querySelectorAll('button')].find((b) => b.textContent?.includes('Use as a challenge'))!;
     expect(useIt.disabled).toBe(false);
     useIt.click();

@@ -125,7 +125,7 @@
               <button type="button" class="flex min-w-0 flex-1 flex-col gap-0.5 text-left leading-tight" (click)="openScore(s.id)" [title]="'pieces.scoreOpen' | t">
                 <span class="truncate text-sm font-medium text-fg">{{ s.title || ('common.untitled' | t) }}</span>
                 <span class="truncate text-xs text-muted">
-                  {{ 'score.listMeta' | t: { bpm: s.bpm, bars: ('score.bars' | tp: s.bars), notes: ('score.notes' | tp: s.note_count) } }}
+                  {{ (isCompound(s) ? 'score.listMetaDotted' : 'score.listMeta') | t: { bpm: shownTempo(s), bars: ('score.bars' | tp: s.bars), notes: ('score.notes' | tp: s.note_count) } }}
                 </span>
               </button>
               <button type="button" class="btn btn-ghost btn-icon h-9 w-9 shrink-0" (click)="openScore(s.id)" [attr.aria-label]="'pieces.scoreOpen' | t" [title]="'pieces.scoreOpen' | t">

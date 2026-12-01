@@ -782,7 +782,11 @@
         "tie": "Una ligadura no tiene nota con la que unirse",
         "repeat": "El signo de repetición debe estar al final de un compás de la partitura",
         "slur": "Una ligadura de expresión debe unir dos notas del mismo pentagrama, la primera antes que la segunda",
-        "pickup": "La anacrusa debe ser más corta que un compás entero"
+        "pickup": "La anacrusa debe ser más corta que un compás entero",
+        "keySignature": "Una armadura tiene como máximo 5 sostenidos o bemoles",
+        "dynamic": "Un matiz no es válido o cae fuera de la partitura",
+        "hairpin": "Un regulador está vacío, se solapa con otro o cae fuera de la partitura",
+        "voice": "Un pentagrama tiene dos voces"
       }
     }
   },
@@ -1353,7 +1357,7 @@
     "inLibrary": "Partitura",
     "editScore": "Editar partitura",
     "openScore": "Abrir partitura",
-    "shortcuts": "Atajos: Espacio reproduce · 1-5 eligen figura · . puntillo · # y b suben y bajan medio tono · T liga · L empieza una ligadura de expresión: después haz clic en su última nota (o Mayús+clic en otra nota de la misma mano) · las flechas mueven la nota · Supr la quita · Ctrl+Z deshace",
+    "shortcuts": "Atajos: Espacio reproduce · 1-5 eligen figura · . puntillo · # b n sostenido, bemol y becuadro · T liga · a arpegia · v cambia de voz · < > empiezan un regulador · L empieza una ligadura de expresión: después haz clic en su última nota (o Mayús+clic en otra nota de la misma mano) · las flechas mueven la nota · Supr la quita · Ctrl+Z deshace",
     "errors": {
       "loadList": "No se pudieron cargar las partituras",
       "load": "No se pudo abrir la partitura",
@@ -1385,6 +1389,48 @@
     "cantSlurHand": "Una ligadura de expresión une dos notas de la misma mano que no empiezan a la vez",
     "tools": "Herramientas",
     "settings": "Ajustes",
-    "zoom": "Zoom"
+    "zoom": "Zoom",
+    "bpmUnitDotted": "♩. BPM",
+    "dottedTempoHint": "En este compás el tempo cuenta negras con puntillo",
+    "pickupEighths_one": "{n} corchea",
+    "pickupEighths_other": "{n} corcheas",
+    "listMetaDotted": "♩. = {bpm} · {bars} · {notes}",
+    "keys": {
+      "k0": "Re♭ M / Si♭ m",
+      "k1": "La♭ M / Fa m",
+      "k2": "Mi♭ M / Do m",
+      "k3": "Si♭ M / Sol m",
+      "k4": "Fa M / Re m",
+      "k5": "Sin armadura (Do M / La m)",
+      "k6": "Sol M / Mi m",
+      "k7": "Re M / Si m",
+      "k8": "La M / Fa♯ m",
+      "k9": "Mi M / Do♯ m",
+      "k10": "Si M / Sol♯ m"
+    },
+    "keySignature": "Armadura",
+    "natural": "Becuadro (n)",
+    "expression": "Expresión",
+    "dynamics": {
+      "pp": "Pianissimo (pp)",
+      "p": "Piano (p)",
+      "mp": "Mezzo piano (mp)",
+      "mf": "Mezzo forte (mf)",
+      "f": "Forte (f)",
+      "ff": "Fortissimo (ff)"
+    },
+    "crescendo": "Crescendo (<)",
+    "diminuendo": "Diminuendo (>)",
+    "crescendoHint": "Selecciona la nota donde empieza, pulsa aquí y haz clic en la nota donde acaba. Sube hasta el matiz que haya allí, o un nivel.",
+    "diminuendoHint": "Selecciona la nota donde empieza, pulsa aquí y haz clic en la nota donde acaba. Baja hasta el matiz que haya allí, o un nivel.",
+    "hairpinChosen": "Haz clic en la nota donde acaba el regulador. Esc cancela.",
+    "removeHairpin": "Quitar el regulador",
+    "arpeggio": "Arpegio (a)",
+    "arpeggioHint": "Arpegia el acorde de la nota seleccionada, de la más grave a la más aguda",
+    "voice": "Voz",
+    "voiceNumber": "Voz {n}",
+    "voiceHint": "Cada voz de un pentagrama lleva su propio ritmo. Con dos voces, la 1 es la de arriba (plicas hacia arriba) y la 2 la de abajo. Con una nota seleccionada, la pasa a esa voz (v).",
+    "noteLabelSecondVoice": "{note}, {value}, {staff}, compás {bar}, segunda voz",
+    "selectedSecondVoice": "Seleccionada: {note} · {value} · voz 2"
   }
 }

@@ -16,6 +16,7 @@ const n = (id: string, tick: number, duration: number, key: number, accidental: 
   key,
   accidental,
   tie,
+  arpeggio: false, voice: 0,
 });
 
 describe('ScoreStaffComponent', () => {

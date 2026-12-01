@@ -6,7 +6,7 @@ import { PRINT_METRICS, layoutOf } from './score-layout';
 
 let seq = 0;
 function n(tick: number, dur: number, key: number, extra: Partial<ScoreNoteDto> = {}): ScoreNoteDto {
-  return { id: `n${++seq}`, tick, duration_ticks: dur, key, accidental: null, tie: false, ...extra };
+  return { id: `n${++seq}`, tick, duration_ticks: dur, key, accidental: null, tie: false, arpeggio: false, voice: 0, ...extra };
 }
 
 /** `bars` bars of four quarters in the right hand and a half note chord in the left. */
