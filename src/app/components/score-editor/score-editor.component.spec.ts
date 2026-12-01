@@ -182,6 +182,8 @@ describe('ScoreEditorComponent', () => {
     await open();
     const aside = el.querySelector('aside')!;
     expect(aside.classList.contains('sticky')).toBe(true);
+    // jsdom has no layout: this class is what keeps a short window from pushing sections into a clipped second column.
+    expect(aside.classList.contains('lg:flex-nowrap')).toBe(true);
     const inside = (label: string) => !!aside.querySelector(`button[aria-label="${label}"]`);
     for (const label of [
       'Play', 'Stop', 'Quarter note', 'Dotted note (.)', 'Sharp (#)', 'Flat (b)', 'Tie to the next note (T)', 'Slur (L)', 'Repeat sign',

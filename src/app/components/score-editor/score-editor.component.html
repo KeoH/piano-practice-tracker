@@ -54,9 +54,10 @@
     </header>
 
     <div class="flex flex-col gap-3.5 lg:flex-row lg:items-start">
-      <!-- Tools: they stay in view at the side while the score scrolls -->
+      <!-- Tools: they stay in view at the side while the score scrolls. As a column they must not wrap: in a short
+           window the panel scrolls, while wrapping would put the last sections in a second, clipped column -->
       <aside
-        class="sticky top-3 z-20 flex flex-row flex-wrap items-center gap-x-4 gap-y-3 rounded-[14px] border border-line bg-ink-800 p-4 lg:max-h-[calc(100vh-1.5rem)] lg:w-[236px] lg:gap-y-4 lg:shrink-0 lg:flex-col lg:items-stretch lg:overflow-y-auto lg:overflow-x-hidden lg:[scrollbar-width:none] lg:[&::-webkit-scrollbar]:hidden"
+        class="sticky top-3 z-20 flex flex-row flex-wrap items-center gap-x-4 gap-y-3 rounded-[14px] border border-line bg-ink-800 p-4 lg:max-h-[calc(100vh-1.5rem)] lg:w-[236px] lg:gap-y-4 lg:shrink-0 lg:flex-col lg:flex-nowrap lg:items-stretch lg:overflow-y-auto lg:overflow-x-hidden lg:[scrollbar-width:none] lg:[&::-webkit-scrollbar]:hidden"
         [attr.aria-label]="'score.tools' | t"
       >
         <!-- Transport -->
