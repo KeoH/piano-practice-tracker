@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.10.0](https://github.com/KeoH/piano-practice-tracker/compare/v0.9.1...v0.10.0) (2026-12-01)
+
+
+### Features
+
+* export a score as WAV from the editor ([4f84d45](https://github.com/KeoH/piano-practice-tracker/commit/4f84d456ee19eb956460b0804efc09bc6cdb2643))
+* make a slur by picking its first note, the slur button and its last note ([4a317ad](https://github.com/KeoH/piano-practice-tracker/commit/4a317adde1d32a6e0297ba17769dcadaa0c59f22))
+* open scores in read mode and edit them only in edit mode ([793f645](https://github.com/KeoH/piano-practice-tracker/commit/793f6455279e86cb6cc0ac761a498a7e40c0216c))
+* score wav and edit mode ([a7f7b8d](https://github.com/KeoH/piano-practice-tracker/commit/a7f7b8dbae9a5bb1afaa76be8ec4c5c1ab92c7f4))
+* two voices on score ([3e3755e](https://github.com/KeoH/piano-practice-tracker/commit/3e3755e7e664f760c25828505919e2ce2ace2848))
+* zoom the whole score in the editor ([185d223](https://github.com/KeoH/piano-practice-tracker/commit/185d223c328d0274b329a2d3c345e31310d6c4d7))
+
+
+### Bug Fixes
+
+* keep the score settings in view when the side panel does not fit the window ([e67b243](https://github.com/KeoH/piano-practice-tracker/commit/e67b243189b94adbb5979768e29864b54ec92435))
+
 ## [0.9.1](https://github.com/KeoH/piano-practice-tracker/compare/v0.9.0...v0.9.1) (2026-11-25)
 
 
